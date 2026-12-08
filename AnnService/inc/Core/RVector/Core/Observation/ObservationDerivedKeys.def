@@ -1,0 +1,10 @@
+// Derived keys of the "observation:" diagnostics line. ObservationCollector::Diagnostics() writes
+// them by hand, before the generated tokens and in this order; keep both in sync.
+//
+//   QUERY_CACHE_OBSERVATION_DERIVED_KEY(key, unit, summary, description)
+//
+// Columns as in ObservationCounters.def. C++ expands this list only to order the summary line.
+
+QUERY_CACHE_OBSERVATION_DERIVED_KEY("timing_enabled", "setting", false,
+                                    "1 when the stage timers of this collector run "
+                                    "(QueryCacheStageTiming); the counters run always.")

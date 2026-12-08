@@ -1,0 +1,295 @@
+// Single source of truth for the plain 64-bit counters and gauges of the QueryCache control worker.
+// The includer defines both macros and undefines them afterwards; no include guard on purpose.
+//
+//   QUERY_CACHE_CONTROL_COUNTER(field, key, unit, summary, description)
+//       Atomic member `field` of Control::Impl, copied into ControlStats by a relaxed load.
+//   QUERY_CACHE_CONTROL_FIELD(field, key, unit, summary, description)
+//       ControlStats field that Statistics() fills itself (acquire load or a sum); no atomic.
+//
+// Columns:
+//   field        ControlStats member (and the Impl atomic for COUNTER);
+//   key          " key=<value>" on the "control:" line; "" = printed elsewhere or not at all;
+//   unit         unit word (vocabulary of ServiceCounters.def);
+//   summary      true to repeat the key on the "summary:" line;
+//   description  one sentence, as adjacent string literals within 100 columns.
+//
+// Units: count, ns, bytes (cumulative); gauge, gauge-bytes (current level); peak (high-water
+// mark since start); setting (configuration echo). Control counts cache rows as count or gauge.
+//
+// Expanded in Core/Control.h (fields), Core/Control/ControlImpl.h (atomics, COUNTER only),
+// Core/Control/ControlStats.cpp (loads and tokens, in list order) and
+// Core/Observation/DiagnosticsSummary.cpp (summary order). Computed keys are written by hand in
+// ControlStats.cpp and documented in ControlDerivedKeys.def.
+
+// Scalar writer mirrors; never use delayed residency diagnostics for scheduling.
+QUERY_CACHE_CONTROL_COUNTER(servingEligibleRows,
+                            "serving_eligible_rows", "gauge", true,
+                            "Serving-eligible cache rows: the active rows of the published view "
+                            "(every active row serves the queries within its radius).")
+QUERY_CACHE_CONTROL_COUNTER(committedResidentRows,
+                            "committed_resident_rows", "gauge", true,
+                            "Active cache rows of the latest published view, eligible or not.")
+QUERY_CACHE_CONTROL_COUNTER(demandNewRowsCommitted,
+                            "demand_new_rows_committed", "count", true,
+                            "New cache rows published by committed Demand Push replacement "
+                            "transactions.")
+QUERY_CACHE_CONTROL_COUNTER(eligibleLruRowsRemoved,
+                            "eligible_lru_rows_removed", "count", true,
+                            "Serving-eligible rows that a committed replacement transaction "
+                            "removed (LRU replacement).")
+QUERY_CACHE_CONTROL_COUNTER(eligibleExplicitRowsRemoved,
+                            "eligible_explicit_rows_removed", "count", true,
+                            "Serving-eligible rows that a committed transaction of another kind "
+                            "removed (arena-space or placement eviction).")
+
+// Extent conflicts: a resident posting's row count changed since it was cached.
+QUERY_CACHE_CONTROL_COUNTER(residencyExtentConflicts,
+                            "residency_extent_conflicts", "count", true,
+                            "Rejected Demand Push batches (a reason other than budget or a stale "
+                            "row) in which an input was refused because a resident posting's row "
+                            "count changed since it was cached.")
+
+// Demand Push pipeline: observe -> queue -> prepare -> publish.
+QUERY_CACHE_CONTROL_COUNTER(demandPushMergedObservations,
+                            "demand_push_merged_observations", "count", false,
+                            "Demand Push record passes in which at least one novel posting joined "
+                            "a preparation job that another record had started.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparedSharedPostings,
+                            "demand_push_prepared_shared_postings", "count", false,
+                            "Novel postings attached to an existing shared preparation job instead "
+                            "of a new one.")
+QUERY_CACHE_CONTROL_FIELD(demandPushPublishedObservations,
+                          "demand_push_published_observations", "count", false,
+                          "Demand records settled as published by committed content transactions, "
+                          "counted after the new view is visible (acquire load).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushBatchInputs,
+                            "demand_push_batch_inputs", "count", false,
+                            "Published row inputs (new rows) of committed Demand Push content "
+                            "transactions.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushBatchTransactions,
+                            "demand_push_batch_transactions", "count", false,
+                            "Committed Demand Push content transactions (new rows).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushBatchReplans,
+                            "demand_push_batch_replans", "count", false,
+                            "Pending Demand Push transactions whose revalidation found an invalid "
+                            "member, so the surviving members took back their READY postings "
+                            "before narrowing or abort.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparationsWhilePending,
+                            "demand_push_preparations_while_pending", "count", false,
+                            "Preparation jobs published to the CPU workers while a publication "
+                            "transaction was pending.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushReusePostings,
+                            "demand_push_reuse_postings", "count", false,
+                            "Wanted postings taken from a READY resident copy through a token "
+                            "instead of a CPU preparation.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparedPostings,
+                            "demand_push_prepared_postings", "count", false,
+                            "Postings of READY preparation results, counted once per job.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCommittedEdges,
+                            "demand_push_committed_edges", "count", false,
+                            "Row-posting edges of the published inputs of committed content "
+                            "transactions: the postings of each new row.")
+QUERY_CACHE_CONTROL_FIELD(demandPushPublished,
+                          "demand_push_published", "count", true,
+                          "Committed Demand Push content transactions, counted after the new view "
+                          "is visible (acquire load).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushFailed,
+                            "demand_push_failed", "count", true,
+                            "Demand records settled as failed: a failed preparation or plan, an "
+                            "invalid shape, a backend failure, a rejected batch without retry or "
+                            "an aborted publication.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushSpaceWaits,
+                            "demand_push_space_waits", "count", true,
+                            "Arena-space checks of Demand Push records that found too little "
+                            "free arena space and backed off for 5 ms.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushEvictedRows,
+                            "demand_push_evicted_rows", "count", true,
+                            "Rows removed by committed arena-space evictions (demand_evictions).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushNewRepresentatives,
+                            "demand_push_new_representatives", "count", true,
+                            "Published inputs of committed replacement transactions (new "
+                            "representative rows).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPending,
+                            "demand_push_pending", "gauge", false,
+                            "Demand records not yet settled.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushSegmentBytes,
+                            "demand_push_segment_bytes", "bytes", false,
+                            "Segment data bytes of READY preparation results, counted once per "
+                            "job.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushReadBytes,
+                            "demand_push_read_bytes", "bytes", false,
+                            "Logical posting bytes read by READY preparation jobs, counted once "
+                            "per job.")
+
+// Demand Push preparation-job registry.
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparedJobs,
+                            "demand_push_prepared_jobs", "gauge", false,
+                            "Registered preparation jobs (queued, running or READY) not yet "
+                            "retired.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparedJobsPeak,
+                            "demand_push_prepared_jobs_peak", "peak", true,
+                            "Highest number of registered preparation jobs.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPreparedJobLimit,
+                            "demand_push_prepared_job_limit", "setting", true,
+                            "Most preparation jobs registered at once: demandPreparedJobLimit, or "
+                            "demandPushQueueCapacity + demandPushCandidateCapacity when it is 0; "
+                            "set at start-up.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushPressureCleanups,
+                            "demand_push_pressure_cleanups", "count", false,
+                            "Incomplete plans whose partial preparation was withdrawn because the "
+                            "job registry was full or a job waited for byte budget.")
+
+// Evictions: arena-space evictions of Demand Push records, then placement-failure evictions.
+QUERY_CACHE_CONTROL_COUNTER(demandEvictionCommits,
+                            "demand_evictions", "count", true,
+                            "Committed arena-space eviction transactions, started for Demand "
+                            "Push records that lacked arena space.")
+QUERY_CACHE_CONTROL_COUNTER(placementEvictionRequests,
+                            "placement_eviction_requests", "count", true,
+                            "Replacement batches aborted by an arena placement failure that asked "
+                            "for an LRU eviction.")
+QUERY_CACHE_CONTROL_COUNTER(placementEvictionSkipped,
+                            "placement_eviction_skipped", "count", true,
+                            "Placement failures ignored while the previous placement eviction's "
+                            "bytes were still held by old readers.")
+QUERY_CACHE_CONTROL_COUNTER(placementEvictionCommits,
+                            "placement_eviction_commits", "count", true,
+                            "Committed placement eviction transactions.")
+QUERY_CACHE_CONTROL_COUNTER(placementEvictedRows,
+                            "placement_evicted_rows", "count", true,
+                            "Rows removed by committed placement evictions.")
+
+// Residency (publication) transactions.
+QUERY_CACHE_CONTROL_COUNTER(transactionAborts,
+                            "transaction_aborts", "count", true,
+                            "Aborted residency transactions: nothing publishable, a failure, or a "
+                            "demand transaction that a replan could not narrow.")
+QUERY_CACHE_CONTROL_COUNTER(pendingTransactions,
+                            "pending_transactions", "gauge", false,
+                            "Residency transactions in flight (0 or 1).")
+
+// Outstanding accepted work that drain observers wait for, then the residency mirrors that
+// Mirror() refreshes at most once per Control turn.
+QUERY_CACHE_CONTROL_FIELD(activeCommands,
+                          "active_commands", "gauge", false,
+                          "Outstanding accepted work: demand_push_pending + "
+                          "pending_transactions.")
+QUERY_CACHE_CONTROL_COUNTER(activeRows,
+                            "active_rows", "gauge", true,
+                            "Active rows of the residency manager (mirror); can be below the "
+                            "configured capacity.")
+QUERY_CACHE_CONTROL_COUNTER(liveSegmentBytes,
+                            "", "gauge-bytes", false,
+                            "Device segment bytes of the current epoch and of everything old "
+                            "readers still hold (mirror); printed as resident_segment_bytes on the "
+                            "first, unlabeled runtime line.")
+QUERY_CACHE_CONTROL_COUNTER(liveMetadataBytes,
+                            "", "gauge-bytes", false,
+                            "Device metadata bytes of the live epochs, arrays that epochs share "
+                            "counted once (mirror); printed as epoch_metadata_bytes on the first, "
+                            "unlabeled runtime line and part of managed_gpu_bytes there.")
+QUERY_CACHE_CONTROL_COUNTER(retiredBytes,
+                            "", "gauge-bytes", false,
+                            "Device bytes reachable only through old epochs or READY tokens "
+                            "(mirror); printed as retired_bytes on the first, unlabeled runtime "
+                            "line.")
+
+// Residency gauges at diagnosticSnapshotSteadyNs, not per-request scans.
+QUERY_CACHE_CONTROL_COUNTER(residentDirectoryHostBytes,
+                            "resident_directory_host_bytes", "gauge-bytes", false,
+                            "Host bytes of the resident posting directory: the certificate list "
+                            "and every live certificate with its descriptor (mirror).")
+QUERY_CACHE_CONTROL_COUNTER(residentExternalPins,
+                            "resident_external_pins", "gauge", false,
+                            "Live READY tokens that pin resident postings (mirror).")
+
+// Mirror refresh cadence (refreshes happen on mutation or old-reader retirement).
+QUERY_CACHE_CONTROL_COUNTER(diagnosticRefreshCount,
+                            "diagnostic_refresh_count", "count", true,
+                            "Refreshes of the residency mirrors (epoch change, forced refresh or "
+                            "old-reader recheck).")
+QUERY_CACHE_CONTROL_COUNTER(diagnosticRefreshSkipped,
+                            "diagnostic_refresh_skipped", "count", false,
+                            "Mirror refresh calls skipped because nothing had changed.")
+QUERY_CACHE_CONTROL_COUNTER(diagnosticSnapshotEpochGeneration,
+                            "diagnostic_snapshot_epoch", "gauge", false,
+                            "Epoch generation that the residency mirrors describe (0 without an "
+                            "epoch).")
+QUERY_CACHE_CONTROL_COUNTER(diagnosticSnapshotSteadyNs,
+                            "diagnostic_snapshot_steady_ns", "gauge", false,
+                            "Steady-clock time, in nanoseconds, of the last mirror refresh.")
+
+// Control turn timing, always on: a turn is one Run() pass (busy steps plus the bounded
+// wake.wait_for); the step counters split the busy part.
+QUERY_CACHE_CONTROL_COUNTER(controlTurns,
+                            "control_turns", "count", true,
+                            "Passes of the Control Run() loop.")
+QUERY_CACHE_CONTROL_COUNTER(controlTurnBusyNs,
+                            "control_turn_busy_ns", "ns", true,
+                            "Busy time (maintenance and scheduling steps) summed over all turns.")
+QUERY_CACHE_CONTROL_COUNTER(controlTurnWaitNs,
+                            "control_turn_wait_ns", "ns", true,
+                            "Time in the bounded wait between turns (at most 1 ms per turn), "
+                            "summed over all turns.")
+QUERY_CACHE_CONTROL_COUNTER(controlStepRetireNs,
+                            "control_step_retire_ns", "ns", false,
+                            "Busy time of the step that retires preparation jobs nobody follows.")
+QUERY_CACHE_CONTROL_COUNTER(controlStepAdvanceNs,
+                            "control_step_advance_ns", "ns", false,
+                            "Busy time of the step that polls, commits or aborts the pending "
+                            "publication.")
+QUERY_CACHE_CONTROL_COUNTER(controlStepDemandNs,
+                            "control_step_demand_ns", "ns", false,
+                            "Busy time of the Demand Push pass.")
+QUERY_CACHE_CONTROL_COUNTER(controlStepScheduleNs,
+                            "control_step_schedule_ns", "ns", false,
+                            "Busy time of publication scheduling, which is also charged with the "
+                            "rest of a step that threw.")
+QUERY_CACHE_CONTROL_COUNTER(controlStepMirrorNs,
+                            "control_step_mirror_ns", "ns", false,
+                            "Busy time of the diagnostic mirror refresh.")
+
+// Promotion candidates. Offered/Accepted/Busy/Invalid are written by the dispatcher thread that
+// calls OfferPromotionCandidate; the rest by Control.
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateOffered,
+                            "demand_push_candidate_offered", "count", false,
+                            "Promotion candidates offered by the Service dispatcher "
+                            "(OfferPromotionCandidate calls).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateAccepted,
+                            "demand_push_candidate_accepted", "count", false,
+                            "Offered candidates accepted into the intake list.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateBusy,
+                            "demand_push_candidate_busy", "count", true,
+                            "Offered candidates refused because demandPushCandidateCapacity "
+                            "candidates were outstanding or the intake allocation failed.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateInvalid,
+                            "demand_push_candidate_invalid", "count", true,
+                            "Offered candidates refused because their request or route did not "
+                            "match this cache.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateRecords,
+                            "demand_push_candidate_records", "count", false,
+                            "Demand records created by Control from accepted candidates.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateSettled,
+                            "demand_push_candidate_settled", "count", false,
+                            "Accepted candidates that left Demand Push for any reason (published, "
+                            "failed, empty or dropped at shutdown).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidatePublished,
+                            "demand_push_candidate_published", "count", true,
+                            "Candidates committed as new rows; also the sample count of the "
+                            "latency sum (it covers the former demandPushCandidateLatencyCount).")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateFailed,
+                            "demand_push_candidate_failed", "count", true,
+                            "Candidates settled as failed.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidatePending,
+                            "demand_push_candidate_pending", "gauge", true,
+                            "Accepted candidates not yet settled.")
+QUERY_CACHE_CONTROL_COUNTER(demandPushCandidateLatencySumNs,
+                            "demand_push_candidate_latency_sum_ns", "ns", false,
+                            "Intake-to-commit latency summed over published candidates.")
+
+// Rejected Demand Push batches.
+QUERY_CACHE_CONTROL_COUNTER(demandPushBatchRejected,
+                            "demand_push_batch_rejected", "count", false,
+                            "Demand batches that Residency rejected without starting a "
+                            "transaction, for a reason other than budget or a stale row; a "
+                            "rejected batch of several members is retried member by member.")

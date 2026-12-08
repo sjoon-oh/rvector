@@ -1,0 +1,64 @@
+// Documents the "runtime:" line of Index::GetDiagnostics() (after the summary line). The keys
+// are written by hand in RVectorRuntime::Diagnostics() (RuntimeObservation.cpp) and, without a
+// runtime, Index::GetDiagnostics() (SPANNIndex.cpp); keep this list in sync with them.
+//
+//   QUERY_CACHE_RUNTIME_GROUP(name, condition)
+//       Keys up to the next group are printed together under `condition`, all or none.
+//   QUERY_CACHE_RUNTIME_KEY(key, unit, summary, description)
+//       One key, in printed order; columns as in the counter lists.
+//
+// C++ expands this list only for the summary line order (DiagnosticsSummary.h).
+
+QUERY_CACHE_RUNTIME_GROUP("runtime", "a QueryCache runtime exists")
+QUERY_CACHE_RUNTIME_KEY("active_requests", "gauge", false,
+                        "Accepted requests not retired yet (the service statistics).")
+QUERY_CACHE_RUNTIME_KEY("active_cpu_jobs", "gauge", false,
+                        "CPU jobs queued or running (row, batch-route and Demand Push "
+                        "jobs).")
+QUERY_CACHE_RUNTIME_KEY("failed", "count", true,
+                        "Requests settled with a failure.")
+QUERY_CACHE_RUNTIME_KEY("managed_gpu_bytes", "gauge-bytes", false,
+                        "Device bytes the runtime manages: GPU slots, posting arena and the "
+                        "metadata of live epochs.")
+QUERY_CACHE_RUNTIME_KEY("device_budget_bound", "setting", false,
+                        "Device byte bound computed at start (slot budget + posting arena + epoch "
+                        "metadata); it must fit the device budget.")
+QUERY_CACHE_RUNTIME_KEY("search_batch_succeeded_count", "count", false,
+                        "SearchBatch calls that succeeded.")
+QUERY_CACHE_RUNTIME_KEY("search_batch_succeeded_queries", "rows", false,
+                        "Query rows of those calls.")
+QUERY_CACHE_RUNTIME_KEY("query_cache_radius_policy", "setting", false,
+                        "Name of the radius policy of the cache rows.")
+QUERY_CACHE_RUNTIME_KEY("fixed_radius_active", "setting", false,
+                        "1 when the radius policy is Fixed, else 0.")
+QUERY_CACHE_RUNTIME_KEY("gpu_posting_arena_bytes", "setting", true,
+                        "Size of the device posting arena reserved at start.")
+QUERY_CACHE_RUNTIME_KEY("resident_segment_bytes", "gauge-bytes", true,
+                        "Segment bytes owned by live epochs (Control's residency mirror).")
+QUERY_CACHE_RUNTIME_KEY("epoch_metadata_bytes", "gauge-bytes", true,
+                        "Metadata bytes of live epochs (Control's residency mirror).")
+QUERY_CACHE_RUNTIME_KEY("retired_bytes", "gauge-bytes", true,
+                        "Bytes of retired allocations not reclaimed yet (Control's residency "
+                        "mirror).")
+QUERY_CACHE_RUNTIME_KEY("pq_gpu_select", "setting", false,
+                        "1 when the runtime has a device copy of the PQ side data (GPU PQ "
+                        "selection), else 0.")
+QUERY_CACHE_RUNTIME_KEY("pq_device_bytes", "gauge-bytes", false,
+                        "Device bytes of that copy (0 without it).")
+QUERY_CACHE_RUNTIME_KEY("pq_device_upload_ms", "ms", false,
+                        "Upload time of that copy (0 without it).")
+
+// Without a runtime the runtime line holds only the keys below.
+QUERY_CACHE_RUNTIME_GROUP("no runtime", "no QueryCache runtime exists")
+QUERY_CACHE_RUNTIME_KEY("gpu_posting", "state", false,
+                        "Always disabled: the index has no QueryCache runtime (not enabled, not "
+                        "started yet, or its start failed).")
+
+QUERY_CACHE_RUNTIME_GROUP("failed start", "no runtime exists and the last start failed; searches "
+                          "use the native path meanwhile")
+QUERY_CACHE_RUNTIME_KEY("query_cache_state", "state", false,
+                        "Always failed: the last QueryCache start failed and the failure is "
+                        "remembered.")
+QUERY_CACHE_RUNTIME_KEY("query_cache_failure", "state", false,
+                        "Reason of that failure as one token: white space and '=' become '_', the "
+                        "text is cut at 160 characters, and an empty reason prints as unknown.")

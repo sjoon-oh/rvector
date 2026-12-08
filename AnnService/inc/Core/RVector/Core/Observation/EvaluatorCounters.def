@@ -1,0 +1,110 @@
+// Diagnostic counters of the QueryCache CPU evaluator. The includer defines the macro before
+// including and undefines it after; no include guard on purpose (one include per expansion).
+//
+//   QUERY_CACHE_EVALUATOR_COUNTER(field, key, unit, summary, description)
+//
+// Columns:
+//   field        atomic member of CpuEvaluator::Impl, updated by the CPU workers;
+//   key          diagnostics key, printed as " key=<value>";
+//   unit         one word of the unit vocabulary of ServiceCounters.def;
+//   summary      true if the "summary:" line repeats the key (Observation/DiagnosticsSummary.h);
+//   description  one English sentence as adjacent string literals.
+//
+// Expanded into Impl::CounterShard members (CpuEvaluatorImpl.h, one shard per counting thread),
+// tokens summed over the shards (CpuEvaluator.cpp) and the summary key order. Computed keys are
+// written by hand (Impl::WriteDerivedDiagnosticKeys) and listed in EvaluatorDerivedKeys.def.
+
+// Routing and native evaluations.
+QUERY_CACHE_EVALUATOR_COUNTER(routeFromHeadsCount,
+                              "cpu_route_from_heads_count", "count", false,
+                              "Posting searches prepared from a head list of the GPU router "
+                              "(PreparePostingSearch); only accepted head lists are counted.")
+QUERY_CACHE_EVALUATOR_COUNTER(nativeEvaluations,
+                              "native_evaluations", "count", false,
+                              "Native SPANN posting searches that finished (demand misses, "
+                              "GPU-scored ones included).")
+QUERY_CACHE_EVALUATOR_COUNTER(staleCoverageFallbacks,
+                              "stale_coverage_fallbacks", "count", false,
+                              "GPU-scored misses whose GPU coverage no longer fit the "
+                              "live postings, so they scanned their postings natively in full.")
+
+// Read and scoring volume of the finished evaluations.
+QUERY_CACHE_EVALUATOR_COUNTER(logicalReadBytes,
+                              "logical_read_bytes", "bytes", false,
+                              "Posting bytes the evaluations requested (logical volume, including "
+                              "the pages of partial cold reads), not the bytes the device read.")
+QUERY_CACHE_EVALUATOR_COUNTER(logicalReadOperations,
+                              "logical_read_operations", "count", true,
+                              "Read operations of the native read pipeline that the evaluations "
+                              "requested, partial cold reads included.")
+QUERY_CACHE_EVALUATOR_COUNTER(scoredRows,
+                              "scored_rows", "count", false,
+                              "Posting rows (vectors) whose distance the native evaluations "
+                              "computed.")
+
+// Selective read of cold postings (rows from the query's GPU PQ selection record).
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadEvaluations,
+                              "cold_read_evaluations", "count", true,
+                              "Evaluations that offered their cold postings to the GPU selection "
+                              "record.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadPostings,
+                              "cold_read_postings", "count", false,
+                              "Cold postings those evaluations met.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadWhole,
+                              "cold_read_whole", "count", false,
+                              "Cold postings read whole.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadPartial,
+                              "cold_read_partial", "count", false,
+                              "Cold postings of which only the pages of the selected rows were "
+                              "read.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadSkipped,
+                              "cold_read_skipped", "count", false,
+                              "Cold postings not read at all because the selection chose none of "
+                              "their rows.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadPagesTotal,
+                              "cold_read_pages_total", "count", false,
+                              "Pages of all cold postings met (the pages a whole read of each "
+                              "would take).")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadPages,
+                              "cold_read_pages", "count", false,
+                              "Pages of cold postings actually read (whole and partial reads).")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadCandidateRows,
+                              "cold_read_candidate_rows", "count", false,
+                              "Candidate rows of the GPU selections, summed over the evaluations.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadSelectedRows,
+                              "cold_read_selected_rows", "count", false,
+                              "Rows the GPU selections chose, summed over the evaluations.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadSelectNs,
+                              "cold_read_select_ns", "ns", true,
+                              "Time the evaluations spent turning their selection record into the "
+                              "rows to read (host side).")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadGpuMissing,
+                              "cold_read_gpu_missing", "count", false,
+                              "Demand evaluations that found no usable GPU selection record (no "
+                              "device route, arena overflow or unknown head), so every cold "
+                              "posting was read whole.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadGpuMismatchWhole,
+                              "cold_read_gpu_mismatch_whole", "count", false,
+                              "Cold postings read whole because the record's coverage did not "
+                              "match the coverage the evaluation excluded.")
+QUERY_CACHE_EVALUATOR_COUNTER(recordCoveragePostings,
+                              "record_coverage_postings", "count", false,
+                              "Covered postings of GPU selection records accepted as the coverage "
+                              "of a GPU-scored miss.")
+QUERY_CACHE_EVALUATOR_COUNTER(recordCoverageRejected,
+                              "record_coverage_rejected", "count", false,
+                              "Covered postings of GPU selection records rejected because they no "
+                              "longer matched the route (another generation or extent).")
+
+// Read budget of the selections that decided one (PqRowSelectionHeader::decided).
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadDecisions,
+                              "cold_read_decisions", "count", false,
+                              "Evaluations whose GPU selection decided a read budget.")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadSkipEvaluations,
+                              "cold_read_skip_evaluations", "count", true,
+                              "Evaluations with a decided budget that read no cold posting at all "
+                              "(cold_read_skipped counts single postings instead).")
+QUERY_CACHE_EVALUATOR_COUNTER(coldReadRowBudget,
+                              "cold_read_row_budget", "count", false,
+                              "Row budget R_eff summed over the decided evaluations that were not "
+                              "skipped.")

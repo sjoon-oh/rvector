@@ -1,0 +1,12 @@
+// Derived keys of the "service:" diagnostics line (computed or configuration values), written by
+// hand in WriteDerivedServiceKeys() (Core/Service/ServiceStats.cpp); keep both in sync.
+//
+//   QUERY_CACHE_SERVICE_DERIVED_KEY(key, unit, summary, description)
+//
+// Columns as in ServiceCounters.def. C++ expands this list only to order the summary line.
+
+// Configuration echoes read by tests and measurement tools.
+QUERY_CACHE_SERVICE_DERIVED_KEY("cpu_workers", "setting", false,
+                                "Configured number of CPU worker threads of the service "
+                                "(cpuWorkers).")
+

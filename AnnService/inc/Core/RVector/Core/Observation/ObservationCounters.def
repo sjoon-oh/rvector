@@ -1,0 +1,214 @@
+// Counters of ObservationCollector (ObservationCounters.h), one relaxed atomic per entry.
+// Leases and epochs retain the collector, so late reclamation is still counted. The includer
+// defines and then undefines the macro; no include guard on purpose.
+//
+//   QUERY_CACHE_OBSERVATION_COUNTER(field, unit, summary, description)
+//
+//   field        member name and diagnostics key (" field=<value>" on the "observation:" line)
+//   unit         one word of the ServiceCounters.def unit vocabulary
+//   summary      true when the "summary:" line of Index::GetDiagnostics() repeats the key
+//   description  one English sentence (adjacent string literals)
+//
+// Counts and bytes are cumulative over the runtime's lifetime. Stage timers (an Ns sum and a
+// Count of samples) are opt-in through QueryCacheStageTiming and may nest.
+
+// Control thread: publication planning.
+QUERY_CACHE_OBSERVATION_COUNTER(refillPlanningNs, "ns", false,
+                                "Stage timer: time Control spent planning the next publication "
+                                "(choosing the publication kind and its rows).")
+QUERY_CACHE_OBSERVATION_COUNTER(refillPlanningCount, "count", false,
+                                "Timed samples of refillPlanningNs.")
+
+// Epoch metadata builds; the delta path reuses unchanged rows and pages.
+QUERY_CACHE_OBSERVATION_COUNTER(metadataDeltaEpochs, "count", false,
+                                "Epoch metadata builds that used the delta path (only the changed "
+                                "cache rows were rebuilt).")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataDeltaFallbacks, "count", true,
+                                "Epoch builds that carried a cache row delta but could not use "
+                                "it and rebuilt every row.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataRowsPrepared, "count", false,
+                                "Cache rows whose metadata the epoch builds prepared.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataIdentityRowsChecked, "count", false,
+                                "Unchanged cache rows the delta path compared with the previous "
+                                "epoch.")
+
+// Residency byte accounting.
+QUERY_CACHE_OBSERVATION_COUNTER(residencyAccountingFastPaths, "count", false,
+                                "Accounting calls that took the fast path (only the current epoch "
+                                "was live).")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyAccountingFullPaths, "count", false,
+                                "Accounting calls that took the full path (older epochs were still "
+                                "live).")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyAccountingFastPathsWithPins, "count", false,
+                                "Fast-path accounting calls that also charged detached READY "
+                                "tokens or certificates.")
+QUERY_CACHE_OBSERVATION_COUNTER(ownerListBuildCount, "count", false,
+                                "Per-epoch posting owner lists built at publication.")
+QUERY_CACHE_OBSERVATION_COUNTER(accountingEpochListsVisited, "count", false,
+                                "Per-epoch owner lists the accounting read.")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyAccountingNs, "ns", false,
+                                "Stage timer: time spent measuring the residency bytes "
+                                "(QueryCacheResidency::Impl::Measure).")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyAccountingCount, "count", false,
+                                "Timed samples of residencyAccountingNs.")
+
+// Epoch metadata transfers, counted when an epoch is proven READY.
+QUERY_CACHE_OBSERVATION_COUNTER(metadataRowUploads, "count", false,
+                                "Cache rows whose metadata was uploaded to the device.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataPageReuses, "count", false,
+                                "Metadata pages shared with the previous epoch instead of copied.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataD2DBytes, "bytes", false,
+                                "Metadata bytes copied device to device (old bytes of changed "
+                                "pages).")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataDirectoryBytes, "bytes", false,
+                                "Host directory bytes of the READY epochs (one row pointer per "
+                                "cache row), summed over epochs.")
+
+// Resident posting table of each epoch (only with the GPU PQ selection).
+QUERY_CACHE_OBSERVATION_COUNTER(residentPostingTableBuilds, "count", false,
+                                "Resident posting tables built (one per epoch).")
+QUERY_CACHE_OBSERVATION_COUNTER(residentPostingTableEntries, "count", false,
+                                "Entries of those tables, summed over the builds.")
+QUERY_CACHE_OBSERVATION_COUNTER(residentPostingTableBuckets, "count", false,
+                                "Hash buckets of those tables, summed over the builds.")
+QUERY_CACHE_OBSERVATION_COUNTER(residentPostingTableConflicts, "count", true,
+                                "Postings that appeared with two different resident copies in one "
+                                "table (must stay 0).")
+QUERY_CACHE_OBSERVATION_COUNTER(residentPostingTableBuildNs, "ns", false,
+                                "Host time spent building those tables (always measured).")
+
+// GPU PQ selection records of the route packets.
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectQueries, "count", false,
+                                "Queries whose route packet carried a Selected PQ selection "
+                                "record.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectSkipped, "count", false,
+                                "Selected records whose selection decided to read no cold "
+                                "posting.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectOverflow, "count", true,
+                                "Queries without a selection because the record arena overflowed.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectUnknownHeads, "count", false,
+                                "Queries without a selection because a routed head was newer than "
+                                "the device PQ posting state table.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectCandidateRows, "count", false,
+                                "Candidate rows of the Selected records.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectSelectedRows, "count", false,
+                                "Rows the Selected records chose.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqGpuSelectRecordBytes, "bytes", false,
+                                "Selection record bytes copied from the device to the host.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqMissQueries, "count", false,
+                                "Routed misses whose covered postings the GPU scored.")
+QUERY_CACHE_OBSERVATION_COUNTER(pqMissOverflow, "count", true,
+                                "Routed misses whose covered-posting segment list did not fit, so "
+                                "the GPU scored nothing for them.")
+
+// GPU lookup outcome of every logical lookup (one query row each).
+QUERY_CACHE_OBSERVATION_COUNTER(lookupHit, "rows", false,
+                                "Lookups the GPU served from cached rows.")
+QUERY_CACHE_OBSERVATION_COUNTER(lookupEmpty, "rows", true,
+                                "Lookups that found an empty cache.")
+QUERY_CACHE_OBSERVATION_COUNTER(lookupConfidenceMiss, "rows", false,
+                                "Lookups that missed because too few cached rows qualified (fewer "
+                                "than the minimum, or a selected row was stale or farther than "
+                                "its radius).")
+QUERY_CACHE_OBSERVATION_COUNTER(lookupCapacityMiss, "rows", true,
+                                "Lookups that missed because the union of the selected rows "
+                                "exceeded the scoring budget (scored rows, unique candidates or "
+                                "ranges).")
+QUERY_CACHE_OBSERVATION_COUNTER(lookupDescriptorMiss, "rows", true,
+                                "Lookups whose selected rows left no vector to score.")
+QUERY_CACHE_OBSERVATION_COUNTER(lookupCpuBypass, "rows", false,
+                                "Rows that got no GPU lookup result and went to the CPU path.")
+
+// Rejected inputs and updates.
+QUERY_CACHE_OBSERVATION_COUNTER(residencyBudgetDenied, "count", true,
+                                "Residency updates rejected because the byte budget was exceeded.")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyInvalidInput, "count", false,
+                                "Residency updates rejected as invalid input.")
+QUERY_CACHE_OBSERVATION_COUNTER(residencyBackendFailed, "count", true,
+                                "Residency updates that failed in the device backend.")
+
+// Publication transactions.
+QUERY_CACHE_OBSERVATION_COUNTER(publicationAttempts, "count", false,
+                                "Publication transactions started.")
+QUERY_CACHE_OBSERVATION_COUNTER(publicationCompleted, "count", false,
+                                "Publication transactions committed (epochs published).")
+QUERY_CACHE_OBSERVATION_COUNTER(publicationNs, "ns", false,
+                                "Stage timer: wall time of publication transactions from their "
+                                "start to their commit or abort, across Control turns.")
+QUERY_CACHE_OBSERVATION_COUNTER(publicationTimingCount, "count", false,
+                                "Timed samples of publicationNs.")
+QUERY_CACHE_OBSERVATION_COUNTER(publicationReplanCount, "count", false,
+                                "Publications whose prepared metadata was discarded and planned "
+                                "again after validation withdrew promotions.")
+
+// Segment uploads of posting segments into the arena.
+QUERY_CACHE_OBSERVATION_COUNTER(segmentUploadAttempts, "count", false,
+                                "Segment uploads submitted.")
+QUERY_CACHE_OBSERVATION_COUNTER(segmentUploadCompleted, "count", false,
+                                "Segment uploads completed.")
+QUERY_CACHE_OBSERVATION_COUNTER(segmentUploadFailed, "count", true,
+                                "Segment uploads that failed or were abandoned (an arena "
+                                "placement failure aborts its publication).")
+QUERY_CACHE_OBSERVATION_COUNTER(segmentBytesCompleted, "bytes", true,
+                                "Bytes of completed segment uploads.")
+QUERY_CACHE_OBSERVATION_COUNTER(reusedSegments, "count", false,
+                                "Posting segments reused from resident copies instead of uploaded.")
+QUERY_CACHE_OBSERVATION_COUNTER(reusedSegmentBytes, "bytes", true,
+                                "Bytes of those reused segments.")
+
+// Epoch metadata uploads.
+QUERY_CACHE_OBSERVATION_COUNTER(metadataUploadAttempts, "count", false,
+                                "Epoch metadata builds started.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataUploadCompleted, "count", false,
+                                "Epoch metadata builds that completed.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataUploadFailed, "count", true,
+                                "Epoch metadata builds that failed.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataBytesAttempted, "bytes", false,
+                                "Metadata bytes submitted host to device.")
+QUERY_CACHE_OBSERVATION_COUNTER(metadataBytesCompleted, "bytes", false,
+                                "Metadata bytes copied host to device for epochs proven READY.")
+
+// Removed cache rows by cause.
+QUERY_CACHE_OBSERVATION_COUNTER(lruRemovedRows, "count", true,
+                                "Cache rows removed by LRU replacement in committed publications.")
+QUERY_CACHE_OBSERVATION_COUNTER(lruVictimSelectionCount, "count", true,
+                                "LRU victim selections run because a publication needed more rows "
+                                "than the cache holds.")
+QUERY_CACHE_OBSERVATION_COUNTER(lruVictimRowsObserved, "count", false,
+                                "Cache rows those victim selections examined.")
+QUERY_CACHE_OBSERVATION_COUNTER(explicitRemovedRows, "count", false,
+                                "Cache rows removed by explicit removals in committed "
+                                "publications.")
+QUERY_CACHE_OBSERVATION_COUNTER(resetRemovedRows, "count", false,
+                                "Cache rows dropped by a residency reset.")
+QUERY_CACHE_OBSERVATION_COUNTER(shutdownRemovedRows, "count", false,
+                                "Cache rows dropped at shutdown.")
+
+// Posting arena (256-byte aligned): live = allocated - released, for leases and for bytes.
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaReleasedLeases, "count", true,
+                                "Arena leases released.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaReleasedAlignedBytes, "bytes", true,
+                                "Aligned bytes of the released leases.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaAllocatedLeases, "count", true,
+                                "Arena leases allocated.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaAllocatedAlignedBytes, "bytes", true,
+                                "Aligned bytes of the allocated leases.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaNoContiguousRange, "count", true,
+                                "Arena placement failures because no free range was large enough.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaLeasesExhausted, "count", true,
+                                "Arena placement failures because the lease limit was reached.")
+QUERY_CACHE_OBSERVATION_COUNTER(postingArenaLargestFreeAtFailureBytes, "gauge-bytes", true,
+                                "Largest free arena range at the most recent placement failure "
+                                "(overwritten by each failure, not cumulative).")
+
+// Union of the selected rows of served GPU hits.
+QUERY_CACHE_OBSERVATION_COUNTER(unionHitQueries, "count", false,
+                                "Queries the GPU served as hits.")
+QUERY_CACHE_OBSERVATION_COUNTER(unionSelectedRows, "count", false,
+                                "Cache rows those hits selected.")
+QUERY_CACHE_OBSERVATION_COUNTER(unionCandidateOccurrences, "count", false,
+                                "Candidate occurrences over the selected rows of those hits.")
+QUERY_CACHE_OBSERVATION_COUNTER(unionUniqueCandidates, "count", false,
+                                "Unique candidates left after the union of the selected rows.")
+QUERY_CACHE_OBSERVATION_COUNTER(unionScoredRows, "count", false,
+                                "Vectors those hits scored, selected head seeds included.")

@@ -1,0 +1,9 @@
+# Line endings: git stores every file it detects as text with LF and checks it out with LF.
+* text=auto eol=lf
+
+# Binary files: never converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary

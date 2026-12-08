@@ -1,0 +1,35 @@
+# Build outputs: the CMake build tree and the binaries and libraries that CMake writes to
+# <repository>/<build type>/ (CMakeLists.txt: LIBRARY_OUTPUT_PATH, EXECUTABLE_OUTPUT_PATH).
+/build/
+/Release/
+/Debug/
+/RelWithDebInfo/
+/MinSizeRel/
+
+# Logs of runs and builds: the log directories of the example scripts and saved console output.
+/Scripts/Logs/
+/Scripts/Workload/script/log/
+*.log
+
+# Python caches (workload generator and helper tools).
+__pycache__/
+*.pyc
+
+# Editor and tool files.
+.vscode/
+.idea/
+.cache/
+compile_commands.json
+*.swp
+*~
+.DS_Store
+
+# Core dumps (core.<pid>).
+core.[0-9]*
+
+# 
+.agent/
+AGENTS.md
+
+build*/
+Release*/

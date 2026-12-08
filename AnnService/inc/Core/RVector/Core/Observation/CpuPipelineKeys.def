@@ -1,0 +1,29 @@
+// Keys of the "cpu_pipeline:" diagnostics line, written by CpuSearchPipelineStats::Diagnostics()
+// (Pipeline/CpuSearchPipeline.cpp) in this order; keep both field lists in sync. The index owns
+// the statistics, so the line is the same with or without a QueryCache runtime.
+//
+//   QUERY_CACHE_CPU_PIPELINE_KEY(key, unit, summary, description)
+//
+// Columns as in the counter lists (units in ServiceCounters.def). C++ expands this list only for
+// the summary key order (Observation/DiagnosticsSummary.h).
+
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_active", "gauge", false,
+                             "CPU search tasks admitted to a worker window and not finished "
+                             "yet, over all workers.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_peakActive", "peak", false,
+                             "Highest number of such tasks at once.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_peakPerWorker", "peak", false,
+                             "Highest number of tasks in one worker's window.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_admitted", "count", false,
+                             "Tasks admitted to a worker window.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_completed", "count", false,
+                             "Tasks that finished, with success or not, and left their window.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_failed", "count", true,
+                             "Finished tasks whose status was not Success.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_resumeNs", "ns", true,
+                             "Time of the window passes that resume every task once, summed "
+                             "over passes and workers.")
+QUERY_CACHE_CPU_PIPELINE_KEY("cpu_pipeline_idleNs", "ns", true,
+                             "Time CPU workers slept after a pass without progress (bounded "
+                             "waits of 1 ms with an empty window, 30 us otherwise), summed over "
+                             "workers.")

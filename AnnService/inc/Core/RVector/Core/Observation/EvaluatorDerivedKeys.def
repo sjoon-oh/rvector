@@ -1,0 +1,23 @@
+// Derived keys of the QueryCache CPU evaluator diagnostics: configuration echoes and histograms
+// that EvaluatorCounters.def cannot generate. Impl::WriteDerivedDiagnosticKeys()
+// (Core/CpuEvaluator.cpp) writes them by hand in this order; keep both in sync.
+//
+//   QUERY_CACHE_EVALUATOR_DERIVED_KEY(key, unit, summary, description)
+//
+// Columns as in EvaluatorCounters.def. A histogram key prints five cumulative bin counts
+// a/b/c/d/e (unit count). C++ expands this list only for the summary-line order.
+
+QUERY_CACHE_EVALUATOR_DERIVED_KEY("cold_read_enabled", "setting", false,
+                                  "1 when demand evaluations may read only the rows of a Selected "
+                                  "GPU selection record "
+                                  "(QueryCacheCpuEvaluatorConfig::gpuColdRows), 0 when every "
+                                  "cold posting is read whole.")
+QUERY_CACHE_EVALUATOR_DERIVED_KEY("cold_read_cold_share_bins", "count", true,
+                                  "Decided evaluations by the cold share of their near part: "
+                                  "0 / up to 10 % / up to 25 % / up to 50 % / more.")
+QUERY_CACHE_EVALUATOR_DERIVED_KEY("cold_read_near_cold_bins", "count", true,
+                                  "Decided evaluations by the number of cold postings among their "
+                                  "near postings: 0 / 1 / 2 / 3-4 / 5 or more.")
+QUERY_CACHE_EVALUATOR_DERIVED_KEY("cold_read_row_budget_bins", "count", true,
+                                  "Decided evaluations that read, by their row budget "
+                                  "R_eff: up to 16 / 17-32 / 33-64 / 65-127 / 128 or more.")

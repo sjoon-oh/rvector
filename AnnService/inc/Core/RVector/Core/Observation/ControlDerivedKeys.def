@@ -1,0 +1,43 @@
+// Derived keys of the QueryCache "control:" diagnostics line: computed values that
+// ControlCounters.def cannot generate. WriteDerived*Keys() in Core/Control/ControlStats.cpp
+// writes them by hand in this order; keep both in sync.
+//
+//   QUERY_CACHE_CONTROL_DERIVED_KEY(key, unit, summary, description)
+//
+// Columns as in ControlCounters.def (unit vocabulary there; a histogram has unit count).
+// C++ expands this list only for the summary key order (Observation/DiagnosticsSummary.h).
+
+// WriteDerivedTransactionKeys(): key numbers are PublishKind values (0 removal, 3 replacement).
+QUERY_CACHE_CONTROL_DERIVED_KEY("pending_eligible_net_change", "gauge", false,
+                                "Projected change of serving_eligible_rows if the pending "
+                                "transaction commits (signed; 0 without a pending transaction).")
+QUERY_CACHE_CONTROL_DERIVED_KEY("transaction_kind_0_starts", "count", false,
+                                "Removal transactions started (kind 0): the arena-space and "
+                                "placement evictions of Demand Push.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("transaction_kind_0_commits", "count", false,
+                                "Removal transactions committed (kind 0).")
+QUERY_CACHE_CONTROL_DERIVED_KEY("transaction_kind_3_starts", "count", true,
+                                "Demand Push replacement transactions started (kind 3).")
+QUERY_CACHE_CONTROL_DERIVED_KEY("transaction_kind_3_commits", "count", true,
+                                "Demand Push replacement transactions committed (kind 3).")
+QUERY_CACHE_CONTROL_DERIVED_KEY("transaction_row_histogram", "count", false,
+                                "Comma-separated 16-bin log2 histogram of the content rows of "
+                                "started Demand Push batches (bin b counts batches of 2^b to "
+                                "2^(b+1)-1 rows, the last bin saturates).")
+
+// WriteDerivedRadiusKeys(): squared radii of the published epoch's active rows (zero without
+// an epoch); floats use max_digits10 digits.
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_snapshot_rows", "gauge", false,
+                                "Active rows of the published epoch.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_zero_rows", "gauge", false,
+                                "Rows among them whose squared radius is 0.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_min", "gauge", false,
+                                "Smallest squared radius of those rows.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_p50", "gauge", false,
+                                "Median squared radius of those rows: the sorted value at index "
+                                "(n-1)*50/100 (integer division) of the n radii.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_p95", "gauge", false,
+                                "95th-percentile squared radius of those rows: the sorted value at "
+                                "index (n-1)*95/100.")
+QUERY_CACHE_CONTROL_DERIVED_KEY("radius_max", "gauge", false,
+                                "Largest squared radius of those rows.")

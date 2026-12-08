@@ -1,0 +1,104 @@
+// Keys of the "index:" diagnostics line, written by hand by the owner named above each group;
+// keep both in sync.
+//
+//   QUERY_CACHE_INDEX_GROUP(name, condition)
+//       Starts a group; its keys print under `condition`, all of them or none.
+//   QUERY_CACHE_INDEX_KEY(key, unit, summary, description)
+//       One key, in printed order; columns as in the counter lists.
+//
+// C++ expands this list only to order the summary line.
+
+// FILEIO store (ExtraDynamicSearcher::StorageDiagnostics).
+QUERY_CACHE_INDEX_GROUP("storage switch", "the index has the SPFresh dynamic extra searcher")
+QUERY_CACHE_INDEX_KEY("storage_obs", "setting", false,
+                      "1 when the extra searcher stores postings in the FILEIO store (the FILEIO "
+                      "groups below follow), 0 for another store (then it is the only storage "
+                      "key).")
+
+QUERY_CACHE_INDEX_GROUP("FILEIO store", "storage_obs=1")
+QUERY_CACHE_INDEX_KEY("storage_disable_checkpoint", "setting", false,
+                      "1 when released blocks skip the checkpoint reserve (DisableCheckpoint).")
+QUERY_CACHE_INDEX_KEY("storage_pool_available", "gauge", false,
+                      "Blocks in the free list, ready for allocation.")
+QUERY_CACHE_INDEX_KEY("storage_pool_reserve", "gauge", false,
+                      "Released blocks waiting for the next checkpoint (0 when checkpoints are "
+                      "disabled).")
+QUERY_CACHE_INDEX_KEY("storage_pool_total", "gauge", false,
+                      "Blocks the posting file has now.")
+QUERY_CACHE_INDEX_KEY("storage_pool_max", "setting", false,
+                      "Cap of the posting file in blocks.")
+QUERY_CACHE_INDEX_KEY("storage_expansions", "count", false,
+                      "Successful posting-file expansions since the start.")
+QUERY_CACHE_INDEX_KEY("storage_failed_alloc_calls", "count", true,
+                      "Block allocations that failed (must stay 0).")
+QUERY_CACHE_INDEX_KEY("storage_lost_blocks", "count", true,
+                      "Blocks taken by a failed allocation and not given back (must stay 0).")
+
+QUERY_CACHE_INDEX_GROUP("split thread pool", "storage_obs=1 and the store has a split thread pool")
+QUERY_CACHE_INDEX_KEY("storage_pool_queue", "gauge", false,
+                      "Jobs waiting in the split thread pool.")
+QUERY_CACHE_INDEX_KEY("storage_pool_running", "gauge", false,
+                      "Jobs running in the split thread pool.")
+
+// PQ side files (PqSideIndex::Diagnostics; SPANNIndex.cpp prints the switch alone without them).
+QUERY_CACHE_INDEX_GROUP("PQ side switch", "always")
+QUERY_CACHE_INDEX_KEY("pq_side_enabled", "setting", false,
+                      "1 when PQ side files are loaded (the PQ side group below follows), else 0.")
+
+QUERY_CACHE_INDEX_GROUP("PQ side files", "pq_side_enabled=1")
+QUERY_CACHE_INDEX_KEY("pq_side_subspaces", "setting", false,
+                      "PQ subspaces (code bytes per vector).")
+QUERY_CACHE_INDEX_KEY("pq_side_vectors", "gauge", false,
+                      "Vectors with a code in the loaded code table.")
+QUERY_CACHE_INDEX_KEY("pq_side_postings", "gauge", false,
+                      "Postings with a member list in the loaded files.")
+QUERY_CACHE_INDEX_KEY("pq_side_rows", "gauge", false,
+                      "Rows of all member lists in the loaded files.")
+QUERY_CACHE_INDEX_KEY("pq_side_code_bytes", "gauge-bytes", false,
+                      "Bytes of the code table.")
+QUERY_CACHE_INDEX_KEY("pq_side_list_bytes", "gauge-bytes", false,
+                      "Bytes of the member lists.")
+QUERY_CACHE_INDEX_KEY("pq_side_load_ms", "ms", false,
+                      "Load time of the PQ side files.")
+
+// Head matrix router owner (HeadMatrixRouterOwner::Diagnostics).
+QUERY_CACHE_INDEX_GROUP("head matrix router owner", "the index has the QueryCache enabled "
+                        "(EnableGpuPosting)")
+QUERY_CACHE_INDEX_KEY("head_matrix_state", "state", true,
+                      "ready (router published), unavailable_<reason> (recorded failure) or "
+                      "pending (not created yet).")
+QUERY_CACHE_INDEX_KEY("head_matrix_layout_source", "state", false,
+                      "Where the router layout came from, or none.")
+
+QUERY_CACHE_INDEX_GROUP("head matrix router", "head_matrix_state=ready")
+QUERY_CACHE_INDEX_KEY("head_matrix_groups", "gauge", false,
+                      "Head groups of the router layout.")
+QUERY_CACHE_INDEX_KEY("head_matrix_heads", "gauge", false,
+                      "Heads the router routes (added heads included).")
+QUERY_CACHE_INDEX_KEY("head_matrix_heads_after_layout", "gauge", false,
+                      "Heads newer than the layout, assigned to groups at creation.")
+QUERY_CACHE_INDEX_KEY("head_matrix_device_bytes", "gauge-bytes", false,
+                      "Device bytes planned for the router data at creation.")
+QUERY_CACHE_INDEX_KEY("head_matrix_router_build_ms", "ms", false,
+                      "Build time of the router.")
+QUERY_CACHE_INDEX_KEY("head_matrix_route_batches", "count", false,
+                      "RouteBatch calls (routing with host staging).")
+QUERY_CACHE_INDEX_KEY("head_matrix_route_rows", "rows", false,
+                      "Query rows of those calls.")
+QUERY_CACHE_INDEX_KEY("head_matrix_route_ns", "ns", false,
+                      "Time of those calls.")
+QUERY_CACHE_INDEX_KEY("head_matrix_groups_scanned", "count", false,
+                      "Groups those calls scanned (rows times probed groups).")
+QUERY_CACHE_INDEX_KEY("head_matrix_heads_scanned", "count", false,
+                      "Candidate head keys those calls scanned, deleted heads included.")
+QUERY_CACHE_INDEX_KEY("head_matrix_kept_candidates", "count", false,
+                      "Keys the final selection stage of those calls chose from.")
+QUERY_CACHE_INDEX_KEY("head_matrix_device_route_batches", "count", false,
+                      "Device route passes (the QueryCache routes its lookup groups on "
+                      "the device).")
+QUERY_CACHE_INDEX_KEY("head_matrix_device_route_rows", "rows", false,
+                      "Query rows of those passes.")
+QUERY_CACHE_INDEX_KEY("head_matrix_device_scratch_bytes", "gauge-bytes", false,
+                      "Device bytes of the live route scratch of device routes.")
+QUERY_CACHE_INDEX_KEY("head_matrix_max_group_length", "peak", false,
+                      "Longest group of the router (fixed at creation).")

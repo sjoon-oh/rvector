@@ -1,0 +1,341 @@
+// Single source of the plain 64-bit counters and gauges of the QueryCache service.
+// The includer defines both macros before including this file and undefines them afterwards;
+// no include guard on purpose (one inclusion per expansion).
+//
+//   QUERY_CACHE_SERVICE_COUNTER(field, order, key, unit, summary, description)
+//       A counter or gauge kept in the atomic member `field` of Service::Impl.
+//   QUERY_CACHE_SERVICE_FIELD(field, key, unit, summary, description)
+//       A field Stats() fills from another source (no generated atomic member or load).
+//
+// Columns:
+//   field        ServiceStats member (and the Impl atomic for COUNTER);
+//   order        memory order of the Stats() load (COUNTER only);
+//   key          " key=<value>" on the "service:" line; "" = printed elsewhere or not at all;
+//   unit         one word of the unit vocabulary below;
+//   summary      true: also repeated on the "summary:" line of Index::GetDiagnostics();
+//   description  one English sentence as adjacent string literals (lines <= 100 columns).
+//
+// Units of every diagnostics list in this directory (cumulative units only grow):
+//   count        cumulative number of events;
+//   rows         cumulative number of query rows (one row is one query of a batch);
+//   ns           cumulative nanoseconds (a sum of intervals);
+//   us           cumulative microseconds (a sum of intervals);
+//   bytes        cumulative bytes;
+//   gauge        current level;
+//   gauge-bytes  current level in bytes;
+//   peak         highest level since the service started;
+//   peak-bytes   highest level in bytes since the service started;
+//   setting      configuration value echoed by the diagnostics;
+//   ms           duration of one event in milliseconds (not a sum);
+//   state        current state, name or reason printed as a word.
+//
+// Expanded in Core/Service.h, Core/Service/ServiceImpl.h, Core/Service/ServiceStats.cpp and
+// Core/Observation/DiagnosticsSummary.cpp. Keep the COUNTER order: it is the Stats() load order,
+// and seq_cst loads are ordered among themselves. Computed keys are written by hand in
+// ServiceStats.cpp and documented in ServiceDerivedKeys.def.
+
+// GPU miss merge.
+QUERY_CACHE_SERVICE_COUNTER(missGpuMerged, std::memory_order_relaxed,
+                            "miss_gpu_merged", "rows", false,
+                            "Demand-miss rows whose CPU result was merged with the GPU results "
+                            "over their covered postings.")
+
+// Request lifecycle and per-mode outcomes. A request is one client batch given to TrySubmit.
+QUERY_CACHE_SERVICE_COUNTER(accepted, std::memory_order_seq_cst,
+                            "accepted", "count", false,
+                            "Requests accepted by TrySubmit.")
+QUERY_CACHE_SERVICE_COUNTER(settled, std::memory_order_seq_cst,
+                            "settled", "count", false,
+                            "Requests whose result was published, with success or with a "
+                            "failure.")
+QUERY_CACHE_SERVICE_COUNTER(failed, std::memory_order_seq_cst,
+                            "", "count", false,
+                            "Requests settled with a failure; printed as failed on the first, "
+                            "unlabeled runtime line.")
+QUERY_CACHE_SERVICE_COUNTER(fastHits, std::memory_order_seq_cst,
+                            "fast_hits", "rows", true,
+                            "Cache-hit rows answered from the GPU results.")
+QUERY_CACHE_SERVICE_COUNTER(demandMisses, std::memory_order_seq_cst,
+                            "demand_misses", "rows", true,
+                            "Rows the GPU lookup classified as misses; each one runs the native "
+                            "CPU search.")
+
+// Demand Push preparations (background CPU jobs reading the postings of a promoted row).
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationStarted, std::memory_order_seq_cst,
+                            "demand_preparation_started", "count", true,
+                            "Demand Push preparations started as background CPU jobs after "
+                            "their promotion-budget grant.")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationCompleted, std::memory_order_seq_cst,
+                            "demand_preparation_completed", "count", false,
+                            "Demand Push preparations that finished READY.")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationFailed, std::memory_order_seq_cst,
+                            "demand_preparation_failed", "count", false,
+                            "Demand Push preparations that failed or stopped (when queued, at "
+                            "admission or on the worker).")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationFailedTooLarge, std::memory_order_relaxed,
+                            "demand_preparation_failed_too_large", "count", false,
+                            "Part of demand_preparation_failed: preparations whose preflight "
+                            "bytes exceeded the ticket byte limit (QueryCachePromotionCaptureMB).")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationFailedPreflight, std::memory_order_relaxed,
+                            "demand_preparation_failed_preflight", "count", false,
+                            "Part of demand_preparation_failed: preparations the preflight "
+                            "refused for another reason (type, shape, snapshot, overflow or "
+                            "allocation).")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationFailedBudget, std::memory_order_relaxed,
+                            "demand_preparation_failed_budget", "count", false,
+                            "Part of demand_preparation_failed: preparations the promotion "
+                            "budget could never grant (larger than the whole budget, or the "
+                            "budget is off).")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationBudgetWait, std::memory_order_seq_cst,
+                            "demand_preparation_budget_wait", "count", true,
+                            "Demand Push preparation attempts sent back to the queue because the "
+                            "promotion budget had no room.")
+QUERY_CACHE_SERVICE_COUNTER(demandPreparationPending, std::memory_order_seq_cst,
+                            "demand_preparation_pending", "gauge", false,
+                            "Demand Push preparation tickets waiting in the service queue.")
+
+// Promotion candidate queue. Eligible demand misses = candidateSampledOut + candidateDeduplicated
+// + candidateAccepted + offer-time drops (candidateDropped - candidateHandoffFailed).
+QUERY_CACHE_SERVICE_COUNTER(candidateDequeued, std::memory_order_seq_cst,
+                            "candidateDequeued", "count", true,
+                            "Promotion candidates handed to Control, which accepted them for "
+                            "Demand Push.")
+QUERY_CACHE_SERVICE_COUNTER(candidateCanceled, std::memory_order_seq_cst,
+                            "candidateCanceled", "count", false,
+                            "Promotion candidates removed from the queue at shutdown.")
+QUERY_CACHE_SERVICE_COUNTER(candidateHandoffBusy, std::memory_order_seq_cst,
+                            "candidateHandoffBusy", "count", true,
+                            "Handoff turns ended because Control's candidate area was full (the "
+                            "candidate stays queued).")
+QUERY_CACHE_SERVICE_COUNTER(candidateHandoffFailed, std::memory_order_seq_cst,
+                            "candidateHandoffFailed", "count", true,
+                            "Promotion candidates Control refused as invalid or stopped "
+                            "(dropped, also counted in candidateDropped).")
+QUERY_CACHE_SERVICE_COUNTER(promotionShutdownDropped, std::memory_order_seq_cst,
+                            "promotionShutdownDropped", "count", false,
+                            "Promotion candidates dropped at shutdown (counted together with "
+                            "candidateCanceled).")
+QUERY_CACHE_SERVICE_COUNTER(promotionFairSelections, std::memory_order_seq_cst,
+                            "promotionFairSelections", "count", false,
+                            "Background jobs a CPU worker took because its background debt "
+                            "reached promotionBackgroundBurst.")
+QUERY_CACHE_SERVICE_COUNTER(candidatePending, std::memory_order_seq_cst,
+                            "candidatePending", "gauge", true,
+                            "Promotion candidates waiting in the queue.")
+QUERY_CACHE_SERVICE_COUNTER(candidateExpired, std::memory_order_seq_cst,
+                            "candidateExpired", "count", true,
+                            "Promotion candidates that waited promotionTTLMS in the queue and "
+                            "expired.")
+QUERY_CACHE_SERVICE_COUNTER(candidateDropped, std::memory_order_seq_cst,
+                            "candidateDropped", "count", true,
+                            "Candidate offers dropped (full queue, per-batch quota, allocation "
+                            "failure) plus queued candidates Control refused.")
+QUERY_CACHE_SERVICE_COUNTER(candidateDeduplicated, std::memory_order_seq_cst,
+                            "candidateDeduplicated", "count", true,
+                            "Candidate offers identical to a queued candidate (not queued).")
+QUERY_CACHE_SERVICE_COUNTER(candidateAccepted, std::memory_order_seq_cst,
+                            "candidateAccepted", "count", true,
+                            "Candidate offers queued as promotion candidates.")
+QUERY_CACHE_SERVICE_COUNTER(candidateSampledOut, std::memory_order_seq_cst,
+                            "candidateSampledOut", "count", true,
+                            "Eligible demand misses that did not try for a candidate slot "
+                            "(candidateAdmitProbability draw).")
+
+// Queue, execution slot and active-work gauges.
+QUERY_CACHE_SERVICE_COUNTER(pendingBatches, std::memory_order_seq_cst,
+                            "pending_batches", "gauge", false,
+                            "Batches holding a pending-queue slot (taken by TrySubmit, returned "
+                            "when the dispatcher admits the batch).")
+QUERY_CACHE_SERVICE_COUNTER(executingBatches, std::memory_order_seq_cst,
+                            "executing_batches", "gauge", false,
+                            "Batches in an execution slot that have not published their result "
+                            "yet.")
+QUERY_CACHE_SERVICE_COUNTER(admissionWaiters, std::memory_order_seq_cst,
+                            "admission_waiters", "gauge", false,
+                            "Callers blocked in WaitForPendingSlot.")
+QUERY_CACHE_SERVICE_COUNTER(activeRequests, std::memory_order_seq_cst,
+                            "", "gauge", false,
+                            "Accepted requests not retired yet; printed as active_requests on the "
+                            "first, unlabeled runtime line.")
+QUERY_CACHE_SERVICE_COUNTER(activeCpuJobs, std::memory_order_seq_cst,
+                            "", "gauge", false,
+                            "CPU jobs queued or running (row, batch-route and Demand Push "
+                            "jobs); printed as active_cpu_jobs on the first runtime line.")
+
+// GPU lookup groups (submitted groups: deviceRouteGroups).
+QUERY_CACHE_SERVICE_COUNTER(gpuSubmittedQueries, std::memory_order_seq_cst,
+                            "gpu_submitted_queries", "rows", false,
+                            "Query rows of the lookup groups the GPU accepted.")
+QUERY_CACHE_SERVICE_COUNTER(gpuCoalescedGroups, std::memory_order_seq_cst,
+                            "gpu_coalesced_groups", "count", false,
+                            "Accepted lookup groups that combined more than one batch.")
+QUERY_CACHE_SERVICE_COUNTER(activeGpuSlots, std::memory_order_seq_cst,
+                            "active_gpu_groups", "gauge", false,
+                            "Lookup groups submitted to the GPU whose final completion has not "
+                            "been consumed.")
+
+// Recency (LRU touch) of the cache rows selected by successful groups.
+QUERY_CACHE_SERVICE_COUNTER(recencyTouchedRows, std::memory_order_relaxed,
+                            "recency_touched_rows", "count", false,
+                            "Distinct cache-row generations touched, summed over successful "
+                            "final groups.")
+QUERY_CACHE_SERVICE_COUNTER(recencyStaleIdentities, std::memory_order_relaxed,
+                            "recency_stale_identities", "count", false,
+                            "GPU events with an unknown token or an inconsistent selection "
+                            "identity (each one also throws).")
+QUERY_CACHE_SERVICE_COUNTER(recencyOverflowGroups, std::memory_order_relaxed,
+                            "recency_overflow_groups", "count", false,
+                            "Successful groups whose recency touch was skipped because the "
+                            "recency clock was exhausted.")
+
+// GPU event timing (stage timing only) and transfer sizes of completed lookup groups.
+QUERY_CACHE_SERVICE_COUNTER(gpuTimingGroups, std::memory_order_relaxed,
+                            "gpu_timing_groups", "count", false,
+                            "Completed lookup groups captured with stage timing (the groups of "
+                            "the three sums below).")
+QUERY_CACHE_SERVICE_COUNTER(gpuLookupNs, std::memory_order_relaxed,
+                            "gpu_lookup_ns", "ns", false,
+                            "GPU lookup interval, summed over timed groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuPostingNs, std::memory_order_relaxed,
+                            "gpu_posting_ns", "ns", false,
+                            "GPU posting interval, summed over timed groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuTimelineNs, std::memory_order_relaxed,
+                            "gpu_timeline_ns", "ns", false,
+                            "Whole GPU timeline of a group (query upload to result copy), summed "
+                            "over timed groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuH2dBytes, std::memory_order_relaxed,
+                            "gpu_h2d_bytes", "bytes", false,
+                            "Host-to-device bytes of completed lookup groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuD2hBytes, std::memory_order_relaxed,
+                            "gpu_d2h_bytes", "bytes", false,
+                            "Device-to-host bytes of completed lookup groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuBlock32Groups, std::memory_order_relaxed,
+                            "gpu_block32_groups", "count", false,
+                            "Completed lookup groups that ran with 32-thread resident blocks.")
+
+// Fields Stats() fills from the promotion budget.
+QUERY_CACHE_SERVICE_FIELD(learningSegmentBytes,
+                          "learningSegmentBytes", "gauge-bytes", false,
+                          "Segment bytes granted by the promotion budget and not returned "
+                          "yet.")
+QUERY_CACHE_SERVICE_FIELD(learningSegmentPeak,
+                          "learningSegmentPeak", "peak-bytes", false,
+                          "Highest learningSegmentBytes so far.")
+QUERY_CACHE_SERVICE_FIELD(promotionWindowUsed,
+                          "promotionWindowUsed", "gauge", false,
+                          "Promotion window rows held (one per Demand Push preparation until its "
+                          "segment is READY).")
+QUERY_CACHE_SERVICE_FIELD(promotionWindowPeak,
+                          "promotionWindowPeak", "peak", false,
+                          "Highest promotionWindowUsed so far.")
+QUERY_CACHE_SERVICE_FIELD(promotionCaptureActive,
+                          "promotionCaptureActive", "gauge", false,
+                          "Capture-job credits of the promotion budget held right now.")
+QUERY_CACHE_SERVICE_FIELD(promotionCapturePeak,
+                          "promotionCapturePeak", "peak", false,
+                          "Highest promotionCaptureActive so far.")
+QUERY_CACHE_SERVICE_FIELD(promotionBackgroundActive,
+                          "promotionBackgroundActive", "gauge", false,
+                          "Background-job credits of the promotion budget held right now.")
+QUERY_CACHE_SERVICE_FIELD(promotionAcquiredBackground,
+                          "promotionAcquiredBackground", "count", true,
+                          "Promotion-budget grants; each one is a Demand Push preparation.")
+QUERY_CACHE_SERVICE_FIELD(promotionDeniedContention,
+                          "promotionDeniedContention", "count", false,
+                          "Promotion-budget admissions refused because the admission gate was "
+                          "busy.")
+
+// Device head routing; deviceRouteGroups also counts the submitted GPU groups.
+QUERY_CACHE_SERVICE_COUNTER(deviceRouteGroups, std::memory_order_relaxed,
+                            "device_route_groups", "count", false,
+                            "Lookup groups the GPU accepted; each one is routed on the device.")
+QUERY_CACHE_SERVICE_COUNTER(deviceRouteRows, std::memory_order_relaxed,
+                            "device_route_rows", "rows", true,
+                            "Rows that received heads from a route packet (of a lookup group or "
+                            "of a batch route).")
+QUERY_CACHE_SERVICE_COUNTER(deviceRouteWaits, std::memory_order_relaxed,
+                            "device_route_waits", "rows", false,
+                            "Miss rows that waited for the route packet of their "
+                            "batch.")
+QUERY_CACHE_SERVICE_COUNTER(deviceRouteLate, std::memory_order_relaxed,
+                            "device_route_late", "count", false,
+                            "Route packets that arrived with the final completion of their "
+                            "group.")
+QUERY_CACHE_SERVICE_COUNTER(deviceRouteFallback, std::memory_order_relaxed,
+                            "device_route_fallback", "rows", true,
+                            "Rows without heads in their route packet; they "
+                            "fall back to RouteOneRow.")
+QUERY_CACHE_SERVICE_COUNTER(cpuRoutePlanNs, std::memory_order_relaxed,
+                            "cpu_route_plan_ns", "ns", false,
+                            "CPU time preparing posting searches from GPU heads "
+                            "(PreparePostingSearch), summed; stage timing only.")
+QUERY_CACHE_SERVICE_COUNTER(cpuRoutePlanTimingCount, std::memory_order_relaxed,
+                            "cpu_route_plan_timing_count", "count", false,
+                            "PreparePostingSearch calls timed into cpu_route_plan_ns.")
+QUERY_CACHE_SERVICE_COUNTER(gpuRouteTimingGroups, std::memory_order_relaxed,
+                            "gpu_route_timing_groups", "count", false,
+                            "Route packets that carried route timing (stage timing only).")
+QUERY_CACHE_SERVICE_COUNTER(gpuRouteNs, std::memory_order_relaxed,
+                            "gpu_route_ns", "ns", false,
+                            "GPU route stage from Gate to the route copy, summed over timed "
+                            "packets.")
+QUERY_CACHE_SERVICE_COUNTER(gpuRouteAfterComputeNs, std::memory_order_relaxed,
+                            "gpu_route_after_compute_ns", "ns", false,
+                            "Time by which the route copy ended after the resident scoring, "
+                            "summed over timed packets.")
+
+// Stage timing only: parts of gpuRouteNs.
+QUERY_CACHE_SERVICE_COUNTER(gpuRouteRouterNs, std::memory_order_relaxed,
+                            "gpu_route_router_ns", "ns", false,
+                            "Device router part of gpu_route_ns.")
+QUERY_CACHE_SERVICE_COUNTER(gpuRoutePqSelectNs, std::memory_order_relaxed,
+                            "gpu_route_pq_select_ns", "ns", false,
+                            "GPU PQ cold-row selection part of gpu_route_ns.")
+QUERY_CACHE_SERVICE_COUNTER(gpuRouteMissScoreNs, std::memory_order_relaxed,
+                            "gpu_route_miss_score_ns", "ns", false,
+                            "Miss scoring of the covered postings, with the result copies, as "
+                            "part of gpu_route_ns.")
+
+// Event-driven dispatcher passes (always counted).
+QUERY_CACHE_SERVICE_COUNTER(dispatchFullScans, std::memory_order_relaxed,
+                            "dispatch_full_scans", "count", false,
+                            "Batch visits that covered every row (a batch-wide change or the "
+                            "1 ms full sweep).")
+QUERY_CACHE_SERVICE_COUNTER(dispatchChangedRows, std::memory_order_relaxed,
+                            "dispatch_changed_rows", "rows", false,
+                            "Rows visited because they changed (CPU completion) "
+                            "outside a full visit.")
+
+// Batch-route jobs (batches that skipped the GPU lookup) and reclaimed batches.
+QUERY_CACHE_SERVICE_COUNTER(batchRouteJobs, std::memory_order_relaxed,
+                            "batch_route_jobs", "count", false,
+                            "Batch-route jobs queued for batches that skipped the GPU lookup.")
+QUERY_CACHE_SERVICE_COUNTER(batchRouteRows, std::memory_order_relaxed,
+                            "batch_route_rows", "rows", false,
+                            "Rows of the well-formed packets that batch-route router calls "
+                            "returned.")
+QUERY_CACHE_SERVICE_COUNTER(batchRouteFailures, std::memory_order_relaxed,
+                            "batch_route_failures", "count", true,
+                            "Batch routes that failed (their rows fall back to RouteOneRow).")
+QUERY_CACHE_SERVICE_COUNTER(reclaimedStates, std::memory_order_relaxed,
+                            "reclaimed_states", "count", false,
+                            "Retired batches destroyed by the reclaim thread instead of the "
+                            "dispatcher.")
+
+// GPU slot occupancy and host arrival time of each lookup event, summed over groups.
+QUERY_CACHE_SERVICE_COUNTER(gpuGroupHostNs, std::memory_order_relaxed,
+                            "gpu_group_submit_to_result_ns", "ns", false,
+                            "Host time from an accepted lookup-group submission to consuming its "
+                            "final completion, summed over groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuLookupSubmitBusy, std::memory_order_relaxed,
+                            "gpu_lookup_submit_busy", "count", false,
+                            "Lookup submissions the GPU refused because every GPU slot was in "
+                            "flight.")
+QUERY_CACHE_SERVICE_COUNTER(gpuGroupNoticeSeenNs, std::memory_order_relaxed,
+                            "gpu_group_notice_seen_ns", "ns", false,
+                            "Host time from submission to consuming the group's notice (miss "
+                            "decisions), summed over groups.")
+QUERY_CACHE_SERVICE_COUNTER(gpuGroupRouteSeenNs, std::memory_order_relaxed,
+                            "gpu_group_route_seen_ns", "ns", false,
+                            "Host time from submission to consuming the group's route packet "
+                            "when it arrives before the final, summed.")

@@ -1,0 +1,82 @@
+# Blackwell runtime variant for NVIDIA RTX PRO 6000 Blackwell Server Edition.
+# Target GPU: compute capability 12.0 / sm_120.
+# Based on all_cuda-118_arch-x86_64.yaml, updated for Blackwell.
+# Keep CUDA >=12.8 and build with CMAKE_CUDA_ARCHITECTURES=120.
+name: toucann
+
+channels:
+  - rapidsai
+  - conda-forge
+  - nvidia
+  - nodefaults
+
+dependencies:
+  # Motivation analysis: aggregation, figures, and GPU sampling.
+  - pandas
+  - matplotlib
+  - nvidia-ml-py
+  - breathe
+  - c-compiler
+  - clang
+  - clang-tools=16.0.6
+  - clang==16.0.6
+  - cmake>=3.26.4,!=3.30.0
+  - cuda-nvtx=12.8.*
+  - cuda-profiler-api=12.8.*
+  - cuda-python>=12.0,<=12.6
+  - cuda-version=12.8
+  # - cuda-nvcc_linux-64=12.8.*
+  - cuda-toolkit
+  - cuda-gdb
+  - cupy>=12.0.0
+  - cxx-compiler
+  - cython>=3.0.0
+  - dlpack>=0.8,<1.0
+  - doxygen>=1.8.20
+  - gcc_linux-64=11.*
+  - graphviz
+  - ipython
+  - libclang
+  - libcublas
+  - libcublas-dev
+  - libcurand
+  - libcurand-dev
+  - libcusolver
+  - libcusolver-dev
+  - libcusparse
+  - libcusparse-dev
+  - librdkafka
+  - libprotobuf
+  - librmm==24.12
+  - make
+  - nccl>=2.19
+  - ninja
+  - numpy>=1.23,<3.0a0
+  - numpydoc
+  - openblas
+  - pre-commit
+  - protobuf
+  - pydata-sphinx-theme
+  - pylibraft==24.12
+  - pytest-cov
+  - pytest==7.*
+  - rapids-build-backend>=0.3.0,<0.4.0.dev0
+  - recommonmark
+  - rust
+  - scikit-build-core>=0.10.0
+  - scikit-learn
+  - sphinx-copybutton
+  - sphinx-markdown-tables
+  - sysroot_linux-64==2.17
+  # Build dependencies for GustANN, SPTAG/SPFresh, DiskANN and PipeANN/OdinANN.
+  - libboost-devel=1.86  # <1.89: SPTAG links Boost::system.
+  - gperftools
+  - tbb-devel
+  - liburing
+  - eigen
+  - libaio
+  # MKL is intentionally external: conda-forge MKL changes the OpenMP runtime.
+  # Use system Intel oneAPI MKL for DiskANN instead.
+  # Configure DiskANN with:
+  #   -DOMP_PATH=/opt/intel/oneapi/compiler/latest/lib
+  #   -DCMAKE_BUILD_RPATH="/opt/intel/oneapi/mkl/latest/lib;/opt/intel/oneapi/compiler/latest/lib"
