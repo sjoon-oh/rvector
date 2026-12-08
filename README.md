@@ -310,3 +310,21 @@ repository. It starts from the following SPTAG commit on the `main` branch:
 - Commit:
   [`cafdd0abf261a8b26fbbb5ece132a46c823572f5`](https://github.com/microsoft/SPTAG/commit/cafdd0abf261a8b26fbbb5ece132a46c823572f5) ([#471](https://github.com/microsoft/SPTAG/pull/471))
 - Date: 2026-09-29
+
+## License
+
+RVector is released under the GNU Lesser General Public License v3.0
+([`LICENSE-LGPL`](LICENSE-LGPL)), following the dual-license policy of the funding project
+(see Acknowledgement): LGPL-3.0, complemented by the
+[AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html) terms when it is used as a network
+service. For use in a paid service, please contact the project. The parts that come from
+Microsoft SPTAG keep SPTAG's MIT License ([`LICENSE`](LICENSE)).
+
+## Acknowledgement (사사)
+
+이 연구는 2026년도 정부(과학기술정보통신부)의 재원으로 정보통신기획평가원의 지원을 받아 수행되었습니다.
+(RS-2026-25507506, AI반도체 특화 클라우드 네이티브 SW 스택 및 모델 허브 기술 개발)
+
+This work was supported by the Institute of Information & Communications Technology Planning &
+Evaluation (IITP) grant funded by the Korea government (MSIT) in 2026 (RS-2026-25507506,
+AI Accelerator–Optimized Cloud-Native Software Stack and Model Hub).
