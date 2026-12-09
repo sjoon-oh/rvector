@@ -1,4 +1,4 @@
-# RVector programming guide: using the search service
+# RVector programming guide
 
 RVector runs as a search **service**: `KcSearchServer` loads an index once and answers batches of
 query vectors sent over gRPC. A client only sends query rows and receives the top-k ids and
@@ -80,7 +80,7 @@ dists = np.frombuffer(reply.dists, dtype=np.float32).reshape(reply.count, reply.
 print(ids[0], dists[0], f"service {reply.service_ns / 1e6:.2f} ms")
 ```
 
-## 4. C++ client (toy)
+## 4. C++ client
 
 Uses the code generated from `kcnet.proto` (kcnet builds it: `kcnet/build/generated/`,
 `libkcnet_proto.so`) and gRPC C++. It assumes a float32 service.
