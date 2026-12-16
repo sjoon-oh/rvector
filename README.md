@@ -1,6 +1,8 @@
 # RVector
 
 RVector is a remote approximate nearest-neighbour (ANN) search engine. It extends the SPANN index of Microsoft SPTAG with a GPU query cache.
+The search service keeps the head index and the query cache on its GPU and reads the posting data
+of the index either from a local file or from a remote store (`kcstore` of kcnet) over gRPC.
 
 ## Repository layout
 
@@ -10,6 +12,8 @@ RVector is a remote approximate nearest-neighbour (ANN) search engine. It extend
 | `Test/benchmark/` | the search benchmark driver `SkewSearchWorkload` (uint8 vectors), `SkewSearchWorkloadInt8` (int8) and `SkewSearchWorkloadFloat` (float32) |
 | `Scripts/` | how to build an index and run the benchmark by hand ([`Scripts/README.md`](Scripts/README.md)), index build settings ([`Scripts/Config/`](Scripts/Config/README.md)) and the workload generator ([`Scripts/Workload/`](Scripts/Workload/README.md)) |
 | `conda/environment.yml` | the conda environment for building and running |
+| `Scripts/quick_test_1m_remote.sh` | the SIFT 1M quick test below, all steps in one script |
+| `kc/` | scripts of the kcloud experiments with the remote store |
 
 ## Requirements
 
@@ -20,6 +24,8 @@ RVector is a remote approximate nearest-neighbour (ANN) search engine. It extend
   compilers, the CUDA toolkit, CMake, Ninja, Boost, TBB, liburing, libaio, NumPy and CuPy.
 - A local file system on an SSD for the indexes. The posting file is opened with `O_DIRECT`, which
   tmpfs (`/dev/shm`) does not support.
+- For the remote mode: a built [kcnet](../kcnet) tree (`kcstore` and `libkcclient.so`, built in its
+  own conda env, see kcnet's README), by default next to this repository (`../kcnet`).
 - The SIFT 1M test below needs about 6 GB of free disk space, a few GB of host memory and about 4
   GiB of GPU memory.
 
@@ -43,264 +49,72 @@ ninja -C build/release ssdserving pqsidebuilder \
 
 The binaries are written to `Release/` in the repository root.
 
-## Quick test: SIFT 1M
-
-This test runs the whole pipeline on the first 1,000,000 vectors of the BigANN SIFT1B base set: make
-a workload with exact ground truth, build an index, build PQ side files and run the search
-benchmark. Run it from the repository root in a shell where `conda activate toucann` was done.
-Steps 2 and 3 need three configuration files: create each one with an editor and the content shown,
-with `/path/to/rvector-data` replaced by your `DATA` directory.
-[`Scripts/README.md`](Scripts/README.md) explains every step and its options.
+Remote mode (kcnet adapters): the same build with `-DRVECTOR_KC=ON` reads posting data from
+kcstore when `KcDataMode=grpc-opt`. The quick test below builds it into `Release-kc/`:
 
 ```bash
-# A directory on a local SSD (not tmpfs) for the data, the index and the results.
-export DATA=/path/to/rvector-data
-export RVECTOR=$PWD
-mkdir -p $DATA/sift
+cmake -S . -B build-kc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 \
+    -DRVECTOR_KC=ON -DKCNET_DIR=$HOME/kcnet -DRVECTOR_OUTPUT_DIR=$PWD/Release-kc
+ninja -C build-kc ssdserving pqsidebuilder SkewSearchWorkload
 ```
 
-**1. Data.** Download the first 1M base vectors and the 10,000 public queries of BigANN SIFT1B
-([big-ann-benchmarks](https://big-ann-benchmarks.com/)). A `.u8bin` file is an 8-byte header
-(`uint32` rows, `uint32` dimensions) followed by the vectors, so the first 1M vectors are the first
-8 + 1,000,000 × 128 bytes; the header is then rewritten for 1M rows.
+## Quick test: SIFT 1M, remote posting store
+
+This test builds a small workload on the first 1,000,000 BigANN SIFT1B vectors, builds the index,
+starts `kcstore` with the index's posting file, and runs the search benchmark that reads the posting
+data from `kcstore` over gRPC. The GPU query cache is filled with a separate prefill stream before
+the measured stream, because the cache only helps once it holds earlier queries' data.
 
 ```bash
-URL=https://dl.fbaipublicfiles.com/billion-scale-ann-benchmarks/bigann
-curl -o $DATA/sift/query.public.10K.u8bin $URL/query.public.10K.u8bin
-curl -r 0-128000007 -o $DATA/sift/base.1M.u8bin $URL/base.1B.u8bin
-python3 -c "import struct, sys; f = open(sys.argv[1], 'r+b'); f.write(struct.pack('<II', 1000000, 128))" \
-    $DATA/sift/base.1M.u8bin
+conda activate toucann
+cd $HOME/toucann-remote               # this repository
+export DATA=$HOME/rvector-data        # data, index and results: a local SSD, not tmpfs
+export KCNET=$HOME/kcnet              # built kcnet tree
+export GPU=0                          # GPU for the ground truth and the search
+Scripts/quick_test_1m_remote.sh       # every step below; or name steps, e.g. "... run"
 ```
 
-**2. Workload.** The generator in `Scripts/Workload` copies the base vectors into a base set, makes
-groups of similar queries around 1,000 of the public queries, draws a Zipf-skewed stream of 100,000
-queries in 10 steps, and computes the exact top-k of every query on GPU 0.
+| Step | What it does | Output below `$DATA` |
+|---|---|---|
+| `build` | builds this repository with the kcnet adapters | `Release-kc/` (in the repository) |
+| `data` | downloads the 10,000 public queries and the first 1M base vectors (128 MB) | `sift/` |
+| `workload` | base set; measured workload: 1,000 query groups, a Zipf 0.9 stream of 100,000 queries with exact top-120 answers; prefill workload: the same groups with new queries, 200,000 queries, no answers | `workloads/sift1m/` (settings in `config/`) |
+| `index` | SPANN index (about 100,000 head vectors, 8 replicas) and its `indexloader.ini` | `index/sift1m/` |
+| `pq` | PQ side files (16 code bytes per vector) | `pq-side/sift1m-m16/` |
+| `run` | starts `kcstore` with `index/sift1m/ssdmapping_postings`, prefills the cache (saved in `cache-snapshots/`, so the next run restores it), measures the stream, stops `kcstore` | `runs/sift1m-remote-<time>/` |
 
-Create `/path/to/rvector-data/sift1m_base_set.ini`, the base set (the vectors to index):
+The `data`, `workload`, `index` and `pq` steps skip outputs that already exist, so the script can be
+run again after a failure. The run prints one summary line per run at the end; in the run
+directory `summary.json` holds the search rate (`window_search_qps`), the recall
+(`window_recall_10`) and the time of one search call (`search_call_ms_p50`, `search_call_ms_p99`).
+`<run>.kcstore.log` ends with kcstore's served calls and bytes.
 
-```ini
-; Base set: the first 1M vectors, copied to <dir>/<name>/base.u8bin (row i = vector id i).
-[input]
-raw_file = /path/to/rvector-data/sift/base.1M.u8bin
-metric = l2
-
-[partition]
-seed = 1
-num_base = 1000000
-; prefix = the first num_base rows of raw_file.
-base_selection = prefix
-
-[output]
-dir = /path/to/rvector-data/workloads
-name = sift1m
-```
-
-Create `/path/to/rvector-data/sift1m_workload.ini`, the workload (queries and ground truth):
-
-```ini
-[workload]
-name = sift1m_workload
-
-[base_set]
-dir = /path/to/rvector-data/workloads/sift1m
-
-[seeds]
-; 1,000 of the public queries become the seeds of the groups.
-mode = public_queries
-query_file = /path/to/rvector-data/sift/query.public.10K.u8bin
-num_groups = 1000
-seed = 1
-
-[groups]
-; 100 similar queries per seed: noise along the main axes of the seed's 100 nearest neighbours,
-; scaled so that a query shares on average 5 of its top-10 answers with its seed.
-group_size = 100
-neighbours = 100
-target_overlap = 0.5
-calibration_queries = 200
-
-[stream]
-; 100,000 queries in 10 steps; every query picks a group with Zipf skew 0.9.
-total_requests = 100000
-num_steps = 10
-zipf_exponents = 0.9
-
-[evaluation]
-eval_k = 100
-
-[groundtruth]
-; The exact top-120 of every stream query, computed on the GPU after the build.
-stream_groundtruth = true
-stream_k = 120
-device = gpu
-
-[parallel]
-; GPU 0 (nvidia-smi number), no NUMA pinning.
-gpus = 0
-numa_node = none
-```
-
-Then build the base set and the workload:
+The remote part of the run, by hand. `index-remote/sift1m` holds links to every file of
+`index/sift1m` except `ssdmapping_postings` and `ssdmapping_postings_blockpool` (the script makes
+it), so the search cannot read the posting file locally:
 
 ```bash
-export PYTHONPATH=$RVECTOR/Scripts/Workload/python
-python3 -m generator base-set --config $DATA/sift1m_base_set.ini
-python3 -m generator workload --config $DATA/sift1m_workload.ini
-```
+SOCK=unix:/run/user/$(id -u)/rvector-kcstore.sock
+$KCNET/build/kcstore --listen $SOCK --read-threads 16 \
+    --object rvector-postings=$DATA/index/sift1m/ssdmapping_postings,backing=file &
 
-The search set is `$DATA/workloads/sift1m/workloads/sift1m_workload/o50/g100/u0` (pool: overlap 0.5,
-group size 100).
-
-**3. Index.** Create `/path/to/rvector-data/sift1m_build.ini`, the SPANN build settings. They
-are the settings of the SIFT 100M index (`Scripts/Config/sift1b_100M_skew_fileio_build.ini`)
-with the paths, the vector count and the posting file sizes set for 1M vectors.
-
-```ini
-; SPANN FILEIO index of SIFT 1M: the base set of step 2 (128-d uint8, L2).
-; Only whole lines starting with ';' are comments; a comment after a value becomes part of it.
-
-[Base]
-ValueType=UInt8
-DistCalcMethod=L2
-IndexAlgoType=BKT
-Dim=128
-; The base set file: vector id i = row i = id i of every ground-truth file.
-VectorPath=/path/to/rvector-data/workloads/sift1m/base.u8bin
-VectorType=DEFAULT
-VectorSize=1000000
-VectorDelimiter=
-; Only used by the check at the end of the build.
-QueryPath=/path/to/rvector-data/sift/query.public.10K.u8bin
-QueryType=DEFAULT
-QuerySize=10000
-QueryDelimiter=
-; Must exist before the build.
-IndexDirectory=/path/to/rvector-data/index/sift1m
-HeadVectorIDs=head_vectors_ID_UInt8_L2_base_100M.bin
-HeadVectors=head_vectors_UInt8_L2_base_100M.bin
-HeadIndexFolder=head_index
-
-[SelectHead]
-; Phase 1: choose the head vectors with a balanced k-means tree (BKT).
-isExecute=true
-TreeNumber=1
-BKTKmeansK=32
-BKTLeafSize=8
-SamplesNumber=1000
-NumberOfThreads=32
-; Share of vectors that become heads (about 100,000 of 1M).
-Ratio=0.1
-SelectDynamically=true
-SelectThreshold=12
-SplitFactor=9
-SplitThreshold=18
-RecursiveCheckSmallCluster=true
-CalcStd=true
-PrintSizeCount=true
-SaveBKT=false
-AnalyzeOnly=false
-NoOutput=false
-
-[BuildHead]
-; Phase 2: in-memory head index (BKT and neighbourhood graph) over the heads.
-isExecute=true
-; The default is 1 thread.
-NumberOfThreads=32
-NeighborhoodSize=32
-TPTNumber=32
-TPTLeafSize=2000
-RefineIterations=3
-MaxCheck=16324
-MaxCheckForRefineGraph=16324
-
-[BuildSSDIndex]
-Storage=FILEIO
-SpdkBatchSize=64
-; Posting file size in GB: preallocated, growth step, upper limit.
-StartFileSizeGB=4
-GrowthFileSizeGB=4
-MaxFileSizeGB=64
-; Search-only index: no SPFresh update threads. LatencyLimit: read time limit in ms.
-Update=false
-LatencyLimit=1000
-AsyncMergeInSearch=false
-ChecksumInRead=false
-; Phase 3: write every vector into up to ReplicaCount postings.
-isExecute=true
-BuildSsdIndex=true
-InternalResultNum=64
-ReplicaCount=8
-RNGFactor=1.0
-; Head-search budget per vector; it dominates the build time.
-MaxCheck=8192
-HashTableExponent=4
-; 4 pages (16 KiB) per posting = 123 rows of 133 B (4 B id, 1 B version, 128 B vector).
-PostingPageLimit=4
-NumberOfThreads=32
-ExcludeHead=true
-; 1 = write the ids of vectors with fewer than two replicas to EmptyReplicaID.bin.
-OutputEmptyReplicaID=1
-; Scratch directory; must exist before the build.
-TmpDir=/path/to/rvector-data/index/sift1m/tmpdir
-; Search defaults saved with the index; the search driver overrides them.
-SearchInternalResultNum=64
-SearchPostingPageLimit=4
-MaxDistRatio=10000
-ResultNum=10
-```
-
-Then build the index and write its `indexloader.ini` (the file the search driver loads the index
-with):
-
-```bash
-mkdir -p $DATA/index/sift1m/tmpdir
-Release/ssdserving $DATA/sift1m_build.ini
-python3 Scripts/Common/make_indexloader.py $DATA/sift1m_build.ini
-```
-
-**4. PQ side files** (16 code bytes per vector).
-
-```bash
-Release/pqsidebuilder --index $DATA/index/sift1m \
-    --config Scripts/Config/sift1b_100M_pqside_m16.ini --output $DATA/pq-side/sift1m-m16
-```
-
-**5. Search benchmark.** The driver opens the posting file for writing, so it runs on a copy of the
-index. The run searches the whole stream on GPU 0 and scores the recall of every query.
-
-```bash
-mkdir -p $DATA/index-work $DATA/runs
-cp -r --sparse=always $DATA/index/sift1m $DATA/index-work/sift1m
-
-CUDA_VISIBLE_DEVICES=0 Release/SkewSearchWorkload \
-    --index $DATA/index-work/sift1m \
+Release-kc/SkewSearchWorkload --index $DATA/index-remote/sift1m \
     --search-set $DATA/workloads/sift1m/workloads/sift1m_workload/o50/g100/u0 \
     --stream stream_zipf_0.9 \
-    --output $DATA/runs/sift1m-test \
+    --prefill-set $DATA/workloads/sift1m/workloads/sift1m_prefill/o50/g100/u0 \
+    --cache-snapshot-dir $DATA/cache-snapshots --output $DATA/runs/my-run \
     --k 10 --h 64 --max-check 1024 --ratio 10000 \
-    --workers 4 --cache-rows 8192 --gpu-target-mb 4096 \
-    --stream-recall 1 \
+    --workers 4 --cache-rows 8192 --gpu-target-mb 4096 --stream-recall 1 \
     --param DisableCheckpoint=true \
-    --param PqSideDirectory=$DATA/pq-side/sift1m-m16 \
-    --param PqSideSubspaces=16 \
+    --param PqSideDirectory=$DATA/pq-side/sift1m-m16 --param PqSideSubspaces=16 \
     --param QueryCachePqReadRows=128 \
-    2>&1 | tee $DATA/runs/sift1m-test.console.log
+    --param KcDataMode=grpc-opt --param KcStoreAddress=$SOCK \
+    --param KcPostingObject=rvector-postings
 ```
 
-**6. Results.** The run directory holds the results and the logs; the summary tool prints one line
-per run.
-
-```bash
-ls $DATA/runs/sift1m-test
-python3 Scripts/Common/summarize_runs.py $DATA/runs
-```
-
-The console ends with a `SUMMARY {...}` line and `PASS`. `summary.json` holds the search rate
-(`window_search_qps`), the recall (`window_recall_10`) and the time of one search call
-(`search_call_ms_p50`, `search_call_ms_p99`); `library.log` is the library's log, and
-`diagnostics-window-*.txt` are the counter dumps at the start and the end of the measured window.
-[`Scripts/README.md`](Scripts/README.md) lists every output file.
-
+Local mode: leave out `kcstore` and the three `Kc*` parameters (`KcDataMode=file` is the default) and
+give `--index` a copy of `index/sift1m` (the driver opens the posting file for writing).
+[`Scripts/README.md`](Scripts/README.md) explains every option and output file.
 
 ## Based on Microsoft SPTAG
 
