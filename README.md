@@ -1,45 +1,38 @@
 # RVector
 
-RVector is a remote approximate nearest-neighbour (ANN) search engine. It extends the SPANN index of Microsoft SPTAG with a GPU query cache.
-The search service keeps the head index and the query cache on its GPU and reads the posting data
-of the index either from a local file or from a remote store (`kcstore` of kcnet) over gRPC.
+AI 추론 파이프라인 특화 통신 구조의 벡터 검색 서비스로, 검색 서비스와 원격 인덱스 저장 서비스 사이의 데이터 이동을 최적화한다.
 
-## Repository layout
+## 구성
 
-| Path | Content |
+| 경로 | 내용 |
 |---|---|
-| `AnnService/` | the library (SPTAG with the RVector QueryCache in `Core/RVector`) and the index tools `ssdserving` (index build) and `pqsidebuilder` (PQ side files) |
-| `Test/benchmark/` | the search benchmark driver `SkewSearchWorkload` (uint8 vectors), `SkewSearchWorkloadInt8` (int8) and `SkewSearchWorkloadFloat` (float32) |
-| `Scripts/` | how to build an index and run the benchmark by hand ([`Scripts/README.md`](Scripts/README.md)), index build settings ([`Scripts/Config/`](Scripts/Config/README.md)) and the workload generator ([`Scripts/Workload/`](Scripts/Workload/README.md)) |
-| `conda/environment.yml` | the conda environment for building and running |
-| `Scripts/quick_test_1m_remote.sh` | the SIFT 1M quick test below, all steps in one script |
-| `kc/` | scripts of the kcloud experiments with the remote store |
+| `AnnService/` | 라이브러리(`Core/RVector`에 RVector QueryCache를 더한 SPTAG)와 인덱스 도구 `ssdserving`(인덱스 빌드), `pqsidebuilder`(PQ 보조 파일) |
+| `Test/benchmark/` | 검색 벤치마크 드라이버 `SkewSearchWorkload`(uint8 벡터), `SkewSearchWorkloadInt8`(int8), `SkewSearchWorkloadFloat`(float32) |
+| `Scripts/` | 인덱스 빌드와 벤치마크를 직접 실행하는 방법([`Scripts/README.md`](Scripts/README.md)), 인덱스 빌드 설정([`Scripts/Config/`](Scripts/Config/README.md)), 워크로드 생성기([`Scripts/Workload/`](Scripts/Workload/README.md)) |
+| `conda/environment.yml` | 빌드·실행용 conda 환경 |
+| `Scripts/quick_test_1m_remote.sh` | 아래 SIFT 1M 빠른 테스트의 모든 단계를 담은 스크립트 |
+| `kc/` | 원격 저장 서비스를 쓰는 kcloud 실험 스크립트 |
 
-## Requirements
+## 요구 사항
 
-- Linux on x86-64 and an NVIDIA GPU with CUDA 12.8 or newer. A build without a GPU is not supported.
-  The project was developed on an NVIDIA RTX PRO 6000 Blackwell Server Edition (compute capability
-  12.0); set `CMAKE_CUDA_ARCHITECTURES` for your GPU.
-- [conda](https://docs.conda.io/) (Miniconda or Miniforge). `conda/environment.yml` installs the
-  compilers, the CUDA toolkit, CMake, Ninja, Boost, TBB, liburing, libaio, NumPy and CuPy.
-- A local file system on an SSD for the indexes. The posting file is opened with `O_DIRECT`, which
-  tmpfs (`/dev/shm`) does not support.
-- For the remote mode: a built [kcnet](../kcnet) tree (`kcstore` and `libkcclient.so`, built in its
-  own conda env, see kcnet's README), by default next to this repository (`../kcnet`).
-- The SIFT 1M test below needs about 6 GB of free disk space, a few GB of host memory and about 4
-  GiB of GPU memory.
+- 사용하는 GPU에 맞게
+  `CMAKE_CUDA_ARCHITECTURES`를 지정한다.
+- [conda](https://docs.conda.io/)(Miniconda 또는 Miniforge). `conda/environment.yml`이 컴파일러,
+  CUDA toolkit, CMake, Ninja, Boost, TBB, liburing, libaio, NumPy, CuPy를 설치한다.
+- 원격 모드: 빌드된 [kcnet](../kcnet) 트리(`kcstore`, `libkcclient.so`. kcnet 전용 conda 환경에서
+  빌드하며 kcnet의 README 참고). 기본 위치는 이 저장소 옆(`../kcnet`)이다.
 
-## Build
+## 빌드
 
 ```bash
-# Once: create the conda environment "toucann".
+# 처음 한 번: conda 환경 "toucann" 만들기
 conda env create -f conda/environment.yml
 
-# In every shell that builds or runs RVector.
+# RVector를 빌드하거나 실행하는 모든 셸에서
 conda activate toucann
 
-# Configure and build. 120 = compute capability 12.0; use yours (for example 90 for H100, 89 for
-# L40S, 86 for RTX A6000).
+# 구성과 빌드. 120 = compute capability 12.0이며, 사용하는 GPU 값으로 바꾼다(예: H100 90,
+# L40S 89, RTX A6000 86).
 cmake -S . -B build/release -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_ARCHITECTURES=120
@@ -47,10 +40,8 @@ ninja -C build/release ssdserving pqsidebuilder \
     SkewSearchWorkload SkewSearchWorkloadInt8 SkewSearchWorkloadFloat
 ```
 
-The binaries are written to `Release/` in the repository root.
-
-Remote mode (kcnet adapters): the same build with `-DRVECTOR_KC=ON` reads posting data from
-kcstore when `KcDataMode=grpc-opt`. The quick test below builds it into `Release-kc/`:
+원격 모드(kcnet adapter): 같은 빌드에 `-DRVECTOR_KC=ON`을 더하면, `KcDataMode=grpc-opt`일 때
+posting 데이터를 kcstore에서 읽는다. 아래 빠른 테스트는 이 빌드를 `Release-kc/`에 만든다.
 
 ```bash
 cmake -S . -B build-kc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 \
@@ -58,40 +49,40 @@ cmake -S . -B build-kc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITEC
 ninja -C build-kc ssdserving pqsidebuilder SkewSearchWorkload
 ```
 
-## Quick test: SIFT 1M, remote posting store
+## Quick Test: SIFT 1M, 원격 저장소
 
-This test builds a small workload on the first 1,000,000 BigANN SIFT1B vectors, builds the index,
-starts `kcstore` with the index's posting file, and runs the search benchmark that reads the posting
-data from `kcstore` over gRPC. The GPU query cache is filled with a separate prefill stream before
-the measured stream, because the cache only helps once it holds earlier queries' data.
+BigANN SIFT1B의 앞 1,000,000개 벡터로 작은 워크로드를 만들고 인덱스를 빌드한다. 그다음 인덱스의
+posting 파일로 `kcstore`를 띄우고, posting 데이터를 `kcstore`에서 gRPC로 읽는 검색 벤치마크를
+실행한다. GPU 쿼리 캐시는 앞선 쿼리의 데이터를 담고 있어야 효과가 있으므로, 측정 스트림 전에 별도의
+prefill 스트림으로 캐시를 채운다.
 
 ```bash
 conda activate toucann
-cd $HOME/toucann-remote               # this repository
-export DATA=$HOME/rvector-data        # data, index and results: a local SSD, not tmpfs
-export KCNET=$HOME/kcnet              # built kcnet tree
-export GPU=0                          # GPU for the ground truth and the search
-Scripts/quick_test_1m_remote.sh       # every step below; or name steps, e.g. "... run"
+cd $HOME/toucann-remote               # 이 저장소
+export DATA=$HOME/rvector-data        # 데이터, 인덱스, 결과: tmpfs가 아닌 로컬 SSD
+export KCNET=$HOME/kcnet              # 빌드된 kcnet 트리
+export GPU=0                          # 정답 계산과 검색에 쓸 GPU
+Scripts/quick_test_1m_remote.sh       # 아래 모든 단계. 단계만 지정할 수도 있음(예: "... run")
 ```
 
-| Step | What it does | Output below `$DATA` |
+| 단계 | 하는 일 | `$DATA` 아래 출력 |
 |---|---|---|
-| `build` | builds this repository with the kcnet adapters | `Release-kc/` (in the repository) |
-| `data` | downloads the 10,000 public queries and the first 1M base vectors (128 MB) | `sift/` |
-| `workload` | base set; measured workload: 1,000 query groups, a Zipf 0.9 stream of 100,000 queries with exact top-120 answers; prefill workload: the same groups with new queries, 200,000 queries, no answers | `workloads/sift1m/` (settings in `config/`) |
-| `index` | SPANN index (about 100,000 head vectors, 8 replicas) and its `indexloader.ini` | `index/sift1m/` |
-| `pq` | PQ side files (16 code bytes per vector) | `pq-side/sift1m-m16/` |
-| `run` | starts `kcstore` with `index/sift1m/ssdmapping_postings`, prefills the cache (saved in `cache-snapshots/`, so the next run restores it), measures the stream, stops `kcstore` | `runs/sift1m-remote-<time>/` |
+| `build` | kcnet adapter를 넣어 이 저장소를 빌드 | `Release-kc/`(저장소 안) |
+| `data` | 공개 쿼리 10,000개와 앞 1M개 base 벡터(128 MB) 내려받기 | `sift/` |
+| `workload` | base 집합. 측정 워크로드: 쿼리 그룹 1,000개, 정확한 top-120 정답이 있는 Zipf 0.9 스트림 100,000 쿼리. prefill 워크로드: 같은 그룹의 새 쿼리 200,000개, 정답 없음 | `workloads/sift1m/`(설정은 `config/`) |
+| `index` | SPANN 인덱스(head 벡터 약 100,000개, replica 8개)와 그 `indexloader.ini` | `index/sift1m/` |
+| `pq` | PQ 보조 파일(벡터당 코드 16 바이트) | `pq-side/sift1m-m16/` |
+| `run` | `index/sift1m/ssdmapping_postings`로 `kcstore`를 띄우고, 캐시를 prefill한 뒤(`cache-snapshots/`에 저장되어 다음 실행은 이를 복원), 스트림을 측정하고 `kcstore`를 멈춤 | `runs/sift1m-remote-<time>/` |
 
-The `data`, `workload`, `index` and `pq` steps skip outputs that already exist, so the script can be
-run again after a failure. The run prints one summary line per run at the end; in the run
-directory `summary.json` holds the search rate (`window_search_qps`), the recall
-(`window_recall_10`) and the time of one search call (`search_call_ms_p50`, `search_call_ms_p99`).
-`<run>.kcstore.log` ends with kcstore's served calls and bytes.
+`data`, `workload`, `index`, `pq` 단계는 이미 있는 출력을 건너뛰므로, 실패한 뒤 스크립트를 다시
+실행해도 된다. 끝나면 run마다 요약 한 줄을 출력한다. run 디렉터리의 `summary.json`에는 검색
+속도(`window_search_qps`), recall(`window_recall_10`), 검색 호출 한 번의 시간(`search_call_ms_p50`,
+`search_call_ms_p99`)이 있다. `<run>.kcstore.log`의 끝에는 kcstore가 처리한 호출 수와 바이트 수가
+있다.
 
-The remote part of the run, by hand. `index-remote/sift1m` holds links to every file of
-`index/sift1m` except `ssdmapping_postings` and `ssdmapping_postings_blockpool` (the script makes
-it), so the search cannot read the posting file locally:
+아래는 원격 실행 부분을 직접 실행하는 방법이다. `index-remote/sift1m`(스크립트가 만듦)에는
+`index/sift1m`의 파일 가운데 `ssdmapping_postings`와 `ssdmapping_postings_blockpool`을 뺀 모든
+파일의 링크가 있으므로, 검색이 posting 파일을 로컬에서 읽을 수 없다.
 
 ```bash
 SOCK=unix:/run/user/$(id -u)/rvector-kcstore.sock
@@ -112,33 +103,33 @@ Release-kc/SkewSearchWorkload --index $DATA/index-remote/sift1m \
     --param KcPostingObject=rvector-postings
 ```
 
-Local mode: leave out `kcstore` and the three `Kc*` parameters (`KcDataMode=file` is the default) and
-give `--index` a copy of `index/sift1m` (the driver opens the posting file for writing).
-[`Scripts/README.md`](Scripts/README.md) explains every option and output file.
+로컬 모드: `kcstore`와 `Kc*` 파라미터 세 개를 빼고(`KcDataMode=file`이 기본값), `--index`에
+`index/sift1m`의 복사본을 지정한다(드라이버가 posting 파일을 쓰기 모드로 연다). 모든 옵션과 출력
+파일은 [`Scripts/README.md`](Scripts/README.md)에 설명되어 있다.
 
-## Based on Microsoft SPTAG
+## Microsoft SPTAG 기반
 
-RVector is built on [Microsoft SPTAG](https://github.com/microsoft/SPTAG), the original SPTAG
-repository. It starts from the following SPTAG commit on the `main` branch:
+RVector는 원본 SPTAG 저장소인 [Microsoft SPTAG](https://github.com/microsoft/SPTAG)를 바탕으로
+한다. 시작점은 `main` 브랜치의 다음 커밋이다.
 
-- Commit:
+- 커밋:
   [`cafdd0abf261a8b26fbbb5ece132a46c823572f5`](https://github.com/microsoft/SPTAG/commit/cafdd0abf261a8b26fbbb5ece132a46c823572f5) ([#471](https://github.com/microsoft/SPTAG/pull/471))
-- Date: 2026-09-29
+- 날짜: 2026-09-29
 
-## License
+## 라이선스
 
-RVector is released under the GNU Lesser General Public License v3.0
-([`LICENSE-LGPL`](LICENSE-LGPL)), following the dual-license policy of the funding project
-(see Acknowledgement): LGPL-3.0, complemented by the
-[AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html) terms when it is used as a network
-service. For use in a paid service, please contact the project. The parts that come from
-Microsoft SPTAG keep SPTAG's MIT License ([`LICENSE`](LICENSE)).
+| 파일 | 출처 | 라이선스 |
+|---|---|---|
+| 아래 부분을 제외한 전체 | 이 저장소 | [LGPL-3.0](LICENSE-LGPL) |
+| Microsoft SPTAG에서 가져온 부분 | [microsoft/SPTAG](https://github.com/microsoft/SPTAG) | [MIT](LICENSE) |
 
-## Acknowledgement (사사)
+RVector는 지원 과제(사사 참고)의 이중 라이선스 정책에 따라 GNU Lesser General Public License v3.0
+([`LICENSE-LGPL`](LICENSE-LGPL))으로 배포하며, 네트워크 서비스로 사용할 때는
+[AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html) 조건을 함께 적용한다. 유료 서비스에
+사용하려면 과제 측에 문의해야 한다. Microsoft SPTAG에서 가져온 부분은 SPTAG의 MIT License
+([`LICENSE`](LICENSE))를 그대로 따른다.
 
-이 연구는 2026년도 정부(과학기술정보통신부)의 재원으로 정보통신기획평가원의 지원을 받아 수행되었습니다.
-(RS-2026-25507506, AI반도체 특화 클라우드 네이티브 SW 스택 및 모델 허브 기술 개발)
+## 사사
 
-This work was supported by the Institute of Information & Communications Technology Planning &
-Evaluation (IITP) grant funded by the Korea government (MSIT) in 2026 (RS-2026-25507506,
-AI Accelerator–Optimized Cloud-Native Software Stack and Model Hub).
+이 연구는 2026년도 정부(과학기술정보통신부)의 재원으로 정보통신기획평가원의 지원을 받아
+수행되었습니다. (RS-2026-25507506, AI반도체 특화 클라우드 네이티브 SW 스택 및 모델 허브 기술 개발)

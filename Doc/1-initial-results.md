@@ -1,158 +1,126 @@
-# GPU vector search with disaggregated storage
+# 저장 계층을 분리한 환경의 GPU 벡터 검색
 
-This document summarizes the method and results of the first-year initial experiments: how GPU-based
-vector search systems behave when the storage layer is separated from the compute node.
+## 1. 개요
 
-## 1. Overview
+- 대규모 벡터 검색은 GPU로 빠르게 처리할 수 있지만, 데이터(벡터, 그래프, 클러스터)가 GPU 메모리보다
+  크면 일부를 GPU 밖에 두고 필요할 때 가져온다.
+- 최근의 클라우드 네이티브 환경은 저장 계층을 계산 노드에서 분리한다. 이 경우 GPU 밖의 데이터는
+  같은 서버의 메모리나 SSD가 아니라 **원격 저장 서비스**에서 가져온다.
 
-- GPUs search large vector collections fast, but when the data (vectors, graph, clusters) is larger
-  than GPU memory, part of it stays outside the GPU and is fetched when needed.
-- Recent cloud-native environments separate the storage layer from the compute nodes. The data
-  outside the GPU then comes from a **remote storage service** instead of the same server's memory
-  or SSD.
-- Goal: replace the data path of existing GPU vector search systems with a remote storage service,
-  and measure how much throughput drops and why.
+## 2. 분석 시스템 선정
 
-## 2. Systems under analysis
+GPU 메모리보다 큰 데이터를 다루는 최근 GPU 기반 시스템 가운데, GPU 가속 동적 데이터 배치를 지원하는 벡터 검색 인덱스의 대표 
+시스템을 선정한다.
 
-Among recent GPU-based systems that handle data larger than GPU memory, we chose one system for each
-of the two main families of vector search indexes.
-
-| System | Index type | How it uses data outside the GPU |
+| 시스템 | 인덱스 종류 | GPU 밖 데이터를 쓰는 방식 |
 |---|---|---|
-| **SVFusion** | Graph (CAGRA graph) | Keeps part of the vectors on the GPU (placement); vector rows not on the GPU are fetched from outside and scored |
-| **RUMMY** | Cluster (IVF) | Keeps clusters in a GPU cache; clusters missing from the cache are fetched from outside in blocks |
+| **SVFusion** | 그래프(CAGRA 그래프) | 벡터 일부를 GPU에 두고(배치), GPU에 없는 벡터 행은 GPU 밖에서 가져와 계산 |
+| **RUMMY** | 클러스터(IVF) | 클러스터를 GPU 캐시에 두고, 캐시에 없는 클러스터는 GPU 밖에서 블록 단위로 가져옴 |
 
-- Both systems assume that "data outside the GPU is in the same server's memory". Replacing that
-  with a remote storage service shows the effect of storage disaggregation directly.
-- The graph approach reads many small scattered rows; the cluster approach reads large contiguous
-  blocks. The question is whether the two react differently to disaggregated storage.
 
-## 3. How the storage layer was disaggregated
+## 3. 원격 저장소 서비스 환경 가정
 
 ```
-[search node]  queries ─▶ search service (GPU) ──data requests (gRPC)──▶ [storage service] kcstore ── RAM or SSD
+[검색 노드]  쿼리 ─▶ 검색 서비스(GPU) ──데이터 요청(gRPC)──▶ [저장 서비스] kcstore ── RAM 또는 SSD
 ```
 
-- **Storage service (kcstore)**: opens the index files (SVFusion's vectors and graph, RUMMY's cluster
-  blocks) as objects and returns the requested byte ranges. Two kinds of backing:
-  - RAM: the storage service keeps the data in memory.
-  - SSD: the storage service reads the NVMe SSD with direct I/O (128 read threads).
-- **Data path (kcnet)**: a gRPC-based communication layer through which the search side requests
-  byte ranges from the storage service. The measurements use the optimized path (`grpc-opt`):
-  asynchronous calls (up to 512 at once), reply bytes received as raw slices instead of protobuf
-  fields and copied once into their destination, and one long stream per channel.
-- **Changes to the systems**: in each system, only the code that reads data outside the GPU was
-  replaced by storage-service requests. The search algorithm, the index and the GPU cache and
-  placement policies are unchanged.
-- **Measured configurations** (three)
-  - **Local**: the original system; data outside the GPU is read on the same server.
-  - **Remote data**: data outside the GPU comes from the storage service, measured separately with
-    the data in the storage service's memory (RAM) and on its SSD (SSD).
-  - **Remote queries + data**: remote data, and in addition the queries are sent to the search
-    service over gRPC by a separate load generator (kcload).
-- **Limitation of this stage**: the storage service and the search service run as separate processes
-  on one server, connected over TCP loopback. The results are therefore the cost of the
-  disaggregated software path (request and reply handling, copies, storage device reads); the
-  bandwidth and latency of real network hardware are not included yet.
+- **저장 서비스(kcstore)**: 인덱스 파일(SVFusion의 벡터·그래프, RUMMY의 클러스터 블록)을 객체로 열어 두고,
+  요청받은 바이트 구간을 돌려준다.
+  - RAM: 저장 서비스가 데이터를 메모리에 올려 둔다.
+  - SSD: 저장 서비스가 NVMe SSD에서 direct I/O로 읽는다(읽기 스레드 128개).
+- **데이터 경로(kcnet)**: 검색 쪽이 저장 서비스에 바이트 구간을 요청하는 gRPC 기반 통신 계층이다. 이번
+  측정은 최적화된 경로(`grpc-opt`)를 사용한다: 비동기 호출(동시에 최대 512개), 응답 바이트를 protobuf
+  필드가 아닌 원시 조각으로 받아 목적지에 한 번만 복사, 채널마다 긴 stream 하나.
+- **시스템 수정 범위**: 각 시스템에서 GPU 밖 데이터를 읽는 부분만 저장 서비스 요청으로 교체한다.
+- **측정 구성**(세 가지)
+  - **로컬**: 원래 시스템. GPU 밖 데이터를 같은 서버에서 읽는다.
+  - **원격 데이터**: GPU 밖 데이터를 저장 서비스에서 가져온다. 저장 서비스가 데이터를 메모리에 두는
+    경우(RAM)와 SSD에서 읽는 경우(SSD)를 나누어 측정한다.
+  - **원격 쿼리+데이터**: 원격 데이터에 더해, 쿼리도 별도의 부하 발생기(kcload)가 gRPC로 검색 서비스에
+    보낸다.
+- **이번 단계의 한계**: 결과는 분리된 구조의 소프트웨어 경로(요청·응답 처리, 복사, 저장 장치
+  읽기)의 비용이며, 실제 네트워크 장비의 대역폭·지연은 본 결과에 포함하지 않는다.
 
-## 4. Environment and settings
+## 4. 실험 환경과 설정
 
-| Item | Value |
+| 항목 | 값 |
 |---|---|
-| Server | 2 × Intel Xeon 6517P, 256 GB memory, NVIDIA RTX PRO 6000 Blackwell Server Edition (96 GB), 3.84 TB NVMe SSD |
-| Placement | every process pinned to the NUMA node of the GPU |
-| Data | 21 million Wikipedia passages (768-dimensional float32 embeddings) |
-| Queries | based on TriviaQA questions; a query stream in which similar queries repeat with Zipf 0.99 |
-| GPU memory budget | 50 % of what SVFusion needs to keep all data on the GPU (33,430 MiB) |
-| Measurement | 100 steps × 10,000 queries; throughput (QPS) and recall@10 of the 980,000 queries after the first 2 steps |
-| Prefill | queries that fill the GPU cache before the measurement: RUMMY 1 million, SVFusion 5 million |
+| 서버 | Intel Xeon 6517P × 2, 메모리 256 GB, NVIDIA RTX PRO 6000 Blackwell Server Edition(96 GB), NVMe SSD 3.84 TB |
+| 배치 | 모든 프로세스를 GPU와 같은 NUMA 노드에 고정 |
+| 데이터 | Wikipedia 문단 2,100만 개(768차원 float32 임베딩) |
+| 쿼리 | TriviaQA 질문 기반, 비슷한 쿼리가 Zipf 0.99로 반복되는 쿼리 흐름 |
+| GPU 메모리 예산 | SVFusion이 데이터를 모두 GPU에 둘 때 필요한 양의 50 %(33,430 MiB) |
+| 측정 | 쿼리 10,000개 × 100단계; 앞 2단계를 뺀 98만 쿼리의 처리량(QPS)과 recall@10 |
+| 사전 채움(prefill) | 측정 전에 GPU 캐시를 채우는 쿼리: RUMMY 100만, SVFusion 500만 |
 
-- RUMMY: 2,048 IVF clusters, 36 clusters probed per query, 30.4 GiB GPU cluster cache, 8,000 queries
-  per call.
-- SVFusion: CAGRA graph, itopk 48, 45 % of the vectors placed on the GPU, 8,000 queries per call.
+- RUMMY: IVF 클러스터 2,048개, 쿼리당 탐색 클러스터 36개, GPU 클러스터 캐시 30.4 GiB, 호출당 쿼리 8,000개.
+- SVFusion: CAGRA 그래프, itopk 48, 벡터의 45 %를 GPU에 배치, 호출당 쿼리 8,000개.
 
-## 5. Results (Initial Test)
+## 5. 결과
 
-| System | Configuration | QPS | vs. local | recall@10 |
+| 시스템 | 구성 | QPS | 로컬 대비 | recall@10 |
 |---|---|---|---|---|
-| RUMMY | Local | 1,598.4 | 1.00 | 0.9088 |
-| RUMMY | Remote data (RAM) | 334.2 | 0.21 | 0.9088 |
-| RUMMY | Remote data (SSD) | 231.7 | 0.14 | 0.9088 |
-| RUMMY | Remote queries + data (RAM) | 340.9 | 0.21 | 0.9088 |
-| SVFusion | Local | 8,211.2 | 1.00 | 0.9359 |
-| SVFusion | Remote data (RAM) | 1,523.5 | 0.19 | 0.9358 |
-| SVFusion | Remote data (SSD) | 473.4 | 0.06 | 0.9359 |
-| RVector | Local | 13,664.4 | 1.00 | 0.9031 |
-| RVector | Remote data (SSD) | 13,743.3 | 1.01 | 0.9027 |
-| RVector | Remote queries + data (SSD) | 13,500.3 | 0.99 | 0.9036 |
+| RUMMY | 로컬 | 1,598.4 | 1.00 | 0.9088 |
+| RUMMY | 원격 데이터(RAM) | 334.2 | 0.21 | 0.9088 |
+| RUMMY | 원격 데이터(SSD) | 231.7 | 0.14 | 0.9088 |
+| RUMMY | 원격 쿼리+데이터(RAM) | 340.9 | 0.21 | 0.9088 |
+| SVFusion | 로컬 | 8,211.2 | 1.00 | 0.9359 |
+| SVFusion | 원격 데이터(RAM) | 1,523.5 | 0.19 | 0.9358 |
+| SVFusion | 원격 데이터(SSD) | 473.4 | 0.06 | 0.9359 |
+| RVector | 로컬 | 13,664.4 | 1.00 | 0.9031 |
+| RVector | 원격 데이터(SSD) | 13,743.3 | 1.01 | 0.9027 |
+| RVector | 원격 쿼리+데이터(SSD) | 13,500.3 | 0.99 | 0.9036 |
 
-- With remote data, the throughput of both systems drops sharply: by 79 % (RUMMY) and 81 % (SVFusion)
-  with RAM backing, and by 86 % and 94 % with SSD backing.
-- The search results (recall@10) are the same in every configuration; only the path that fetches the
-  data changes.
-- Remote queries + data is almost the same as remote data (RUMMY +2 %): sending the queries costs
-  little compared with fetching the data.
-- RVector keeps its local throughput with disaggregated storage (remote data (SSD) 1.01×, remote
-  queries + data (SSD) 0.99×).
+- 데이터를 분리하면 두 시스템 모두 처리량이 크게 줄어든다: RAM 보관에서 RUMMY 79 %, SVFusion 81 %,
+  SSD 보관에서는 각각 86 %, 94 % 감소한다.
+- 검색 결과(recall@10)는 구성과 관계없이 같다. 바뀐 것은 데이터를 가져오는 경로뿐이다.
+- 원격 쿼리+데이터는 원격 데이터와 차이가 없다(RUMMY +2 %). 쿼리 전송 비용은 데이터 가져오기에 비해 작다.
+- RVector는 저장 계층을 분리해도 처리량이 로컬과 같은 수준이다(원격 데이터(SSD) 1.01배,
+  원격 쿼리+데이터(SSD) 0.99배).
 
-## 6. Remote reads and round trips per query
+## 6. 쿼리당 원격 읽기와 통신 왕복
 
-Remote requests of the measured window (980,000 queries) divided by the number of queries. One call
-is one round trip to the storage service.
-
-| System | Remote read per query | Round trips (calls) per query | Size per call | SSD reads per query (SSD backing) |
+| 시스템 | 쿼리당 원격 읽기 | 쿼리당 왕복(호출) | 호출당 크기 | 쿼리당 SSD 읽기 횟수(SSD 보관) |
 |---|---|---|---|---|
 | RUMMY | 4,214 KB | 1.13 | 3.72 MB | 4.3 |
 | SVFusion | 3,153 KB | 0.23 | 13.7 MB | 972 |
 | RVector | **99 KB** | **0.22** | 0.46 MB | **10.9** |
 
-- Remote read per query: RVector reads 1/42 of RUMMY and 1/32 of SVFusion.
-- Round trips per query: RVector makes 1/5 of RUMMY's and about as many as SVFusion; each round trip
-  carries the least data with RVector (0.46 MB).
-- SSD reads at the storage service: RVector needs 1/89 of SVFusion's.
-- Sources: per-call traces of the remote data configurations for RUMMY and SVFusion, and of remote
-  queries + data (SSD) for RVector; the window counters of RVector's remote data (SSD) run agree
-  (99.0 KB and 0.21 calls per query). SSD reads per query are the storage service's device reads per
-  second divided by the throughput.
+- 쿼리당 원격 읽기: RVector는 RUMMY의 1/42, SVFusion의 1/32이다.
+- 쿼리당 왕복: RVector는 RUMMY의 1/5이고 SVFusion과 유사하다. 왕복 한 번에 실리는 데이터는
+  RVector가 0.46 MB로 가장 작다.
+- 저장 서비스의 SSD 읽기 횟수: RVector는 SVFusion의 1/89이다.
+- 측정값: RUMMY·SVFusion은 원격 데이터 구성, RVector는 원격 쿼리+데이터(SSD) 구성의 호출 기록(trace)이다.
+  RVector 원격 데이터(SSD)의 구간 집계(쿼리당 99.0 KB, 0.21번)도 같다.
 
-## 7. Detailed analysis: remote data requests of RUMMY and SVFusion
+## 7. 상세 분석: RUMMY·SVFusion의 원격 데이터 요청
 
-Every remote request of the measured window was recorded per call (trace) and analyzed.
+측정 구간의 모든 원격 요청을 호출 단위로 기록(trace)해 분석한다.
 
-| Configuration | Calls/s | MB/call | Rows/call | Transfer GB/s | Call latency p50 / p99 | Storage service time p50 | Calls in flight | SSD reads/s |
+| 구성 | 호출/s | MB/호출 | 행/호출 | 전송 GB/s | 호출 지연 p50 / p99 | 저장 서비스 처리 p50 | 동시 호출 수 | SSD 읽기/s |
 |---|---|---|---|---|---|---|---|---|
-| RUMMY remote data (RAM) | 379 | 3.72 | 1 (contiguous block) | 1.41 | 2.4 / 3.9 ms | 0.39 ms | 0.94 | — |
-| RUMMY remote data (SSD) | 263 | 3.72 | 1 (contiguous block) | 0.98 | 3.8 / 4.8 ms | 1.25 ms | 0.96 | about 1,000 |
-| SVFusion remote data (RAM) | 350 | 13.7 | about 4,460 | 4.80 | 16.9 / 26.1 ms | 2.1 ms | 5.4 | — |
-| SVFusion remote data (SSD) | 109 | 13.7 | about 4,460 | 1.49 | 53.4 / 118.6 ms | 29.3 ms | 6.0 | about 460,000 |
+| RUMMY 원격 데이터(RAM) | 379 | 3.72 | 1(연속 블록) | 1.41 | 2.4 / 3.9 ms | 0.39 ms | 0.94 | — |
+| RUMMY 원격 데이터(SSD) | 263 | 3.72 | 1(연속 블록) | 0.98 | 3.8 / 4.8 ms | 1.25 ms | 0.96 | 약 1,000 |
+| SVFusion 원격 데이터(RAM) | 350 | 13.7 | 약 4,460 | 4.80 | 16.9 / 26.1 ms | 2.1 ms | 5.4 | — |
+| SVFusion 원격 데이터(SSD) | 109 | 13.7 | 약 4,460 | 1.49 | 53.4 / 118.6 ms | 29.3 ms | 6.0 | 약 46만 |
 
-Calls in flight = calls/s × mean call latency (Little's law).
+동시 호출 수 = 호출/s × 평균 호출 지연.
 
-1. **For both systems, fetching remote data determines the throughput.** The throughput equals
-   (calls/s) ÷ (calls per query): RUMMY 379 ÷ 1.13 ≈ 334, SVFusion 350 ÷ 0.23 ≈ 1,524. The GPU mostly
-   waits for data.
-2. **RUMMY sends one remote call at a time** (about 0.95 calls in flight). Each call is one contiguous
-   block (3.7 MB), so the throughput is set by the latency of a single call and the transfer path's
-   bandwidth is not used up (1.4 GB/s). With SSD backing only the storage service's read time grows,
-   from 0.4 ms to 1.25 ms, and the throughput drops another 31 %. Whether the one-call-at-a-time
-   pattern comes from RUMMY's pipeline or from how the data path is attached is still being checked.
-3. **SVFusion overlaps about 6 calls, but each call carries about 4,460 scattered rows (about 3 KB
-   per row).** With RAM backing the transfer takes most of a call (about 13.3 ms of 15.5 ms on
-   average). With SSD backing every row is a separate SSD read, which makes **about 460,000 small
-   reads per second** (direct I/O alignment reads 1.16 times the requested bytes); the storage service
-   time grows to 29 ms (p50) and the throughput drops another 69 % below RAM backing.
-4. **The difference comes from the read unit.** RUMMY reads large contiguous blocks and needs only about
-   1,000 SSD reads per second, while SVFusion reads the small scattered rows that graph traversal asks
-   for and is bound by the SSD's random-read performance.
+1. **두 시스템 모두 원격 데이터 가져오기가 처리량을 결정한다.** 처리량은 (호출/s) ÷ (쿼리당 호출 수)와
+   일치한다: RUMMY 379 ÷ 1.13 ≈ 334, SVFusion 350 ÷ 0.23 ≈ 1,524. 이때 GPU는 대부분 데이터를 기다린다.
+2. **RUMMY는 원격 호출을 한 번에 하나씩 보낸다**(동시 호출 약 0.95). 호출 하나가 연속 블록 하나(3.7 MB)라
+   처리량이 호출 한 번의 지연으로 정해지고, 전송 경로의 대역을 다 쓰지 못한다(1.4 GB/s). SSD 보관에서는
+   저장 서비스의 읽기 시간만 0.4 ms에서 1.25 ms로 늘어 처리량이 31 % 더 감소한다.
+3. **SVFusion은 호출을 약 6개 겹쳐 보내지만 호출 하나에 흩어진 행 약 4,460개(행당 약 3 KB)를 담는다.**
+   RAM 보관에서는 전송이 호출 시간의 대부분이다(평균 15.5 ms 중 약 13.3 ms). SSD 보관에서는 행마다 따로
+   SSD를 읽어 **초당 약 46만 번의 작은 읽기**가 되고(direct I/O 정렬로 실제 읽은 양은 요청의 1.16배),
+   저장 서비스 처리 시간이 29 ms(p50)로 늘어 처리량이 RAM 보관보다 69 % 더 줄어든다.
+4. **차이는 읽는 단위에서 나온다.** RUMMY는 큰 연속 블록을 읽어 SSD에서도 초당 약 1,000번이면 되지만,
+   SVFusion은 그래프 탐색이 요구하는 흩어진 작은 행을 읽어 SSD의 임의 읽기 성능에 묶인다.
 
-## Appendix: measurement conditions
 
-- Run logs and resource samples were written to the SSD used in the measurements (about 13 KB/s,
-  which we consider negligible next to the storage service's SSD reads of about 1.5 GB/s).
-- RUMMY's remote queries + data (SSD) was not measured (remote queries + data is almost the same as
-  remote data, so it was skipped).
+## 부록: 측정 조건
 
-## Changelog
-
-- 2026.12.05.
+- 실행 기록과 자원 사용 표본은 측정에 쓰는 SSD에 함께 기록된다(초당 약 13 KB로, 저장 서비스의 SSD
+  읽기 약 1.5 GB/s에 비해 무시할 만하다고 본다).
+- RUMMY의 원격 쿼리+데이터(SSD)는 측정하지 않는다(원격 쿼리+데이터가 원격 데이터와 거의 같아 생략).
