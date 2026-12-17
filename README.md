@@ -120,14 +120,8 @@ RVector는 원본 SPTAG 저장소인 [Microsoft SPTAG](https://github.com/micros
 
 | 파일 | 출처 | 라이선스 |
 |---|---|---|
-| 아래 부분을 제외한 전체 | 이 저장소 | [LGPL-3.0](LICENSE-LGPL) |
-| Microsoft SPTAG에서 가져온 부분 | [microsoft/SPTAG](https://github.com/microsoft/SPTAG) | [MIT](LICENSE) |
-
-RVector는 지원 과제(사사 참고)의 이중 라이선스 정책에 따라 GNU Lesser General Public License v3.0
-([`LICENSE-LGPL`](LICENSE-LGPL))으로 배포하며, 네트워크 서비스로 사용할 때는
-[AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html) 조건을 함께 적용한다. 유료 서비스에
-사용하려면 과제 측에 문의해야 한다. Microsoft SPTAG에서 가져온 부분은 SPTAG의 MIT License
-([`LICENSE`](LICENSE))를 그대로 따른다.
+| RVector | [LGPL-3.0](LICENSE-LGPL) |
+| SPTAG | [microsoft/SPTAG](https://github.com/microsoft/SPTAG) | [MIT](LICENSE) |
 
 ## 사사
 
